@@ -33,10 +33,9 @@ mod tun;
 mod wireguard;
 
 use config::generate_client_config;
-use interface::configure_interface;
+use interface::configure_interface_by_name;
 use network::resolve_endpoint;
-use tun::TunDevice;
-use wireguard::WireGuardConfig;
+use wireguard::{WireGuardConfig, WireGuardTunnel};
 
 /// Codex Tunnel - Privileged WireGuard tunnel helper
 #[derive(Parser)]
@@ -97,6 +96,11 @@ struct TunnelConfig {
 
 #[tokio::main]
 async fn main() {
+    // Initialize logging to stderr
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .target(env_logger::Target::Stderr)
+        .init();
+
     let cli = Cli::parse();
 
     match cli.command {
@@ -134,40 +138,37 @@ async fn run_tunnel(
         }
     }
 
-    eprintln!("codex-tunnel: starting tunnel...");
-    eprintln!("codex-tunnel: port={}, address={}", port, address);
+    log::info!("Starting tunnel: port={}, address={}", port, address);
 
     // Resolve endpoint (auto-detect LAN IP if not specified)
     let server_endpoint = resolve_endpoint(endpoint)?;
-    eprintln!("codex-tunnel: endpoint={}", server_endpoint);
+    log::info!("Endpoint: {}", server_endpoint);
 
-    // 1. Create TUN device
-    eprintln!("codex-tunnel: creating TUN device...");
-    let tun_device = TunDevice::create()?;
-    eprintln!("codex-tunnel: created TUN device: {}", tun_device.name);
-
-    // 2. Configure interface with IP address
-    eprintln!("codex-tunnel: configuring interface...");
-    configure_interface(&tun_device, address)?;
-    eprintln!("codex-tunnel: interface configured with {}", address);
-
-    // 3. Generate WireGuard keypairs
-    let wg_config = WireGuardConfig::generate(port);
-    eprintln!("codex-tunnel: generated ephemeral keypairs");
-
-    // 4. Start WireGuard tunnel with gotatun
-    // TODO: Implement WireGuardTunnel::start() with gotatun
-    // For now, we have the TUN device and keys ready
-    eprintln!("codex-tunnel: WireGuard tunnel setup (gotatun integration pending)");
-
-    // Extract WG IP (without CIDR)
+    // Parse address to extract IP (without CIDR) and client IP
     let wg_ip = address
         .split('/')
         .next()
         .ok_or("invalid address format")?
         .to_string();
 
-    // 5. Output configuration as JSON
+    // Client IP is .2 in the same subnet (hardcoded for now)
+    let client_ip = "10.100.0.2";
+
+    // 1. Generate WireGuard keypairs
+    let wg_config = WireGuardConfig::generate(port);
+    log::info!("Generated ephemeral keypairs");
+
+    // 2. Create and start WireGuard tunnel (creates TUN device internally)
+    log::info!("Creating WireGuard tunnel...");
+    let tunnel = WireGuardTunnel::start(&wg_config, client_ip).await?;
+    log::info!("WireGuard tunnel created on device: {}", tunnel.device_name());
+
+    // 3. Configure interface with IP address
+    log::info!("Configuring interface...");
+    configure_interface_by_name(tunnel.device_name(), address)?;
+    log::info!("Interface configured with {}", address);
+
+    // 4. Output configuration as JSON
     if json {
         let client_config =
             generate_client_config(&wg_config, &server_endpoint, &wg_config.server_pubkey_base64());
@@ -187,14 +188,14 @@ async fn run_tunnel(
         );
     }
 
-    eprintln!("codex-tunnel: ready, waiting for shutdown signal (SIGTERM)...");
+    log::info!("Tunnel ready, waiting for shutdown signal (SIGTERM)...");
 
-    // 6. Block until shutdown signal
+    // 5. Block until shutdown signal
     wait_for_shutdown().await;
 
-    eprintln!("codex-tunnel: shutting down...");
+    log::info!("Shutting down...");
 
-    // TUN device cleanup happens automatically via Drop
+    // Tunnel cleanup happens automatically via Drop
     Ok(())
 }
 

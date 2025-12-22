@@ -1954,14 +1954,18 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
+ "env_logger",
  "gotatun",
+ "ip_network",
  "libc",
+ "log",
  "nix 0.30.1",
  "rand 0.8.5",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
  "tokio",
+ "tun",
 ]
 
 [[package]]

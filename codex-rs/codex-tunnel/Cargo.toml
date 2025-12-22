@@ -13,6 +13,9 @@ path = "src/main.rs"
 # WireGuard implementation - pinned to specific revision
 gotatun = { git = "https://github.com/mullvad/gotatun", rev = "67532654eeb89253de732001438d1c2554b2ac04", features = ["device", "tun"] }
 
+# TUN device creation - same version as gotatun uses
+tun = { version = "0.7.13", features = ["async"] }
+
 # CLI
 clap = { workspace = true, features = ["derive", "env"] }
 
@@ -27,8 +30,15 @@ tokio = { workspace = true, features = ["full", "signal"] }
 # Error handling
 thiserror = { workspace = true }
 
+# Logging
+log = { workspace = true }
+env_logger = { workspace = true }
+
 # Cryptographic RNG - must use 0.8 to match x25519-dalek's rand_core 0.6
 rand = "0.8"
+
+# IP network types (same as gotatun)
+ip_network = "0.4.1"
 
 # Platform-specific
 [target.'cfg(unix)'.dependencies]

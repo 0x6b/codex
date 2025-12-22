@@ -2,11 +2,19 @@
 //!
 //! Initialize WireGuard tunnel on TUN device with ephemeral keypairs.
 
+use std::net::IpAddr;
+use std::sync::Arc;
+
+use gotatun::device::api::{ApiClient, ApiServer};
+use gotatun::device::peer::AllowedIP;
+use gotatun::device::{DefaultDeviceTransports, DeviceConfig, DeviceHandle};
+use gotatun::tun::tun_async_device::TunDevice;
+use gotatun::udp::socket::UdpSocketFactory;
 use gotatun::x25519::{PublicKey, StaticSecret};
+use ip_network::IpNetwork;
+use tun::AbstractDevice;
 
-use crate::tun::TunDevice;
-
-/// WireGuard tunnel configuration
+/// WireGuard tunnel configuration (keypairs and port)
 pub struct WireGuardConfig {
     /// Server's private key (ephemeral, memory-only)
     pub server_privkey: StaticSecret,
@@ -61,51 +69,160 @@ impl WireGuardConfig {
     }
 }
 
-/// WireGuard tunnel handle
+/// Active WireGuard tunnel
 pub struct WireGuardTunnel {
-    // TODO: Hold DeviceHandle from gotatun
+    /// Device handle (keeps the tunnel running)
+    _device: DeviceHandle<DefaultDeviceTransports>,
+
+    /// API client for configuration
+    api: ApiClient,
+
+    /// TUN device name
+    pub device_name: String,
 }
 
 impl WireGuardTunnel {
-    /// Start WireGuard tunnel on the given TUN device
+    /// Create and start a WireGuard tunnel
     ///
     /// # Arguments
     ///
-    /// * `device` - TUN device to use
-    /// * `config` - WireGuard configuration
+    /// * `config` - WireGuard keypairs and port
+    /// * `client_allowed_ip` - IP address to allow for the client peer (e.g., "10.100.0.2")
     ///
     /// # Errors
     ///
     /// Returns error if tunnel setup fails.
     pub async fn start(
-        _device: &TunDevice,
-        _config: &WireGuardConfig,
+        config: &WireGuardConfig,
+        client_allowed_ip: &str,
     ) -> Result<Self, WireGuardError> {
-        // TODO: Implement using gotatun
-        // 1. Create DeviceConfig with API server
-        // 2. Create DeviceHandle::from_tun_name()
-        // 3. Set private key
-        // 4. Set listen port
-        // 5. Add peer with client pubkey and AllowedIPs = 10.100.0.2/32
+        // 1. Create TUN device using the tun crate
+        let mut tun_config = tun::Configuration::default();
+        tun_config.tun_name("utun"); // Auto-assign on macOS
 
-        Err(WireGuardError::NotImplemented)
+        #[cfg(target_os = "macos")]
+        tun_config.platform_config(|p| {
+            p.packet_information(false);
+        });
+
+        tun_config.up();
+
+        let async_device = tun::create_as_async(&tun_config)
+            .map_err(|e| WireGuardError::TunCreationFailed(e.to_string()))?;
+
+        // Get the actual assigned device name
+        let device_name = async_device
+            .tun_name()
+            .map_err(|e| WireGuardError::TunCreationFailed(format!("failed to get name: {}", e)))?;
+
+        log::info!("Created TUN device: {}", device_name);
+
+        // 2. Wrap in gotatun's TunDevice
+        let tun_device = TunDevice::from_tun_device(async_device)
+            .map_err(|e| WireGuardError::TunCreationFailed(e.to_string()))?;
+
+        // 3. Create the in-process API channel
+        let (api_client, api_server) = ApiServer::new();
+
+        let device_config = DeviceConfig {
+            api: Some(api_server),
+        };
+
+        // 4. Create the WireGuard device handle
+        let device: DeviceHandle<DefaultDeviceTransports> = DeviceHandle::new(
+            UdpSocketFactory,
+            tun_device.clone(),
+            tun_device,
+            device_config,
+        )
+        .await;
+
+        // 5. Configure WireGuard: set private key and listen port
+        let set_cmd = gotatun::device::api::command::Set::builder()
+            .private_key(config.server_privkey.to_bytes())
+            .listen_port(config.listen_port)
+            .build();
+
+        let response = api_client
+            .send(set_cmd)
+            .await
+            .map_err(|e| WireGuardError::ConfigFailed(format!("set key/port: {}", e)))?;
+
+        if let gotatun::device::api::command::Response::Set(set_response) = response {
+            if set_response.errno != 0 {
+                return Err(WireGuardError::ConfigFailed(format!(
+                    "set key/port failed with errno {}",
+                    set_response.errno
+                )));
+            }
+        }
+
+        log::info!(
+            "WireGuard configured: port={}, pubkey={}",
+            config.listen_port,
+            config.server_pubkey_base64()
+        );
+
+        // 6. Add the client peer with restricted AllowedIPs
+        let client_ip: IpAddr = client_allowed_ip
+            .parse()
+            .map_err(|e| WireGuardError::ConfigFailed(format!("invalid client IP: {}", e)))?;
+
+        let allowed_ip = AllowedIP {
+            addr: client_ip,
+            cidr: 32, // Single IP only
+        };
+
+        let peer = gotatun::device::api::command::Peer::builder()
+            .public_key(config.client_pubkey.to_bytes())
+            .allowed_ip(vec![allowed_ip])
+            .persistent_keepalive_interval(0u16) // Client sends keepalives, not server
+            .build();
+
+        let set_peer = gotatun::device::api::command::SetPeer::builder()
+            .peer(peer)
+            .replace_allowed_ips()
+            .build();
+
+        let set_cmd = gotatun::device::api::command::Set::builder().build().peer(set_peer);
+
+        let response = api_client
+            .send(set_cmd)
+            .await
+            .map_err(|e| WireGuardError::ConfigFailed(format!("add peer: {}", e)))?;
+
+        if let gotatun::device::api::command::Response::Set(set_response) = response {
+            if set_response.errno != 0 {
+                return Err(WireGuardError::ConfigFailed(format!(
+                    "add peer failed with errno {}",
+                    set_response.errno
+                )));
+            }
+        }
+
+        log::info!(
+            "Added peer: allowed_ip={}/32",
+            client_allowed_ip
+        );
+
+        Ok(WireGuardTunnel {
+            _device: device,
+            api: api_client,
+            device_name,
+        })
     }
 
-    /// Stop the WireGuard tunnel
-    pub async fn stop(self) -> Result<(), WireGuardError> {
-        // TODO: Call device.stop()
-        Ok(())
+    /// Get the TUN device name
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 }
 
 /// WireGuard tunnel errors
 #[derive(Debug, thiserror::Error)]
 pub enum WireGuardError {
-    #[error("not yet implemented")]
-    NotImplemented,
-
-    #[error("failed to create tunnel: {0}")]
-    CreateFailed(String),
+    #[error("failed to create TUN device: {0}")]
+    TunCreationFailed(String),
 
     #[error("failed to configure tunnel: {0}")]
     ConfigFailed(String),

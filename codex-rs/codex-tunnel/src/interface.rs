@@ -3,27 +3,26 @@
 //! Configure TUN interface with IP address and bring it up.
 //! Uses absolute paths for system commands (sudo strips PATH).
 
-use crate::tun::TunDevice;
-
-/// Configure a TUN interface with IP address
+/// Configure a TUN interface with IP address by name
 ///
 /// # Arguments
 ///
-/// * `device` - The TUN device to configure
+/// * `device_name` - The TUN device name (e.g., "utun0")
 /// * `address` - IP address with CIDR (e.g., "10.100.0.1/24")
 ///
 /// # Errors
 ///
 /// Returns error if interface configuration fails.
-pub fn configure_interface(device: &TunDevice, address: &str) -> Result<(), InterfaceError> {
+#[allow(unreachable_code)]
+pub fn configure_interface_by_name(device_name: &str, address: &str) -> Result<(), InterfaceError> {
     #[cfg(target_os = "macos")]
     {
-        configure_macos(&device.name, address)
+        return configure_macos(device_name, address);
     }
 
     #[cfg(target_os = "linux")]
     {
-        configure_linux(&device.name, address)
+        return configure_linux(device_name, address);
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
