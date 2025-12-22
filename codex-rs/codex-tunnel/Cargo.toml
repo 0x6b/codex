@@ -40,6 +40,9 @@ rand = "0.8"
 # IP network types (same as gotatun)
 ip_network = "0.4.1"
 
+# QR code generation for easy phone setup
+qrcode = "0.14"
+
 # Platform-specific
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["net", "ioctl", "socket", "user"] }

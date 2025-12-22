@@ -29,6 +29,7 @@ use serde::Serialize;
 mod config;
 mod interface;
 mod network;
+mod qr;
 mod wireguard;
 
 use config::generate_client_config;
@@ -52,6 +53,10 @@ enum Command {
         /// Output configuration as JSON (single line to stdout)
         #[arg(long)]
         json: bool,
+
+        /// Display QR code for easy phone setup
+        #[arg(long)]
+        qr: bool,
 
         /// WireGuard listen port
         #[arg(long, default_value = "51820")]
@@ -105,12 +110,13 @@ async fn main() {
     match cli.command {
         Command::Up {
             json,
+            qr,
             port,
             address,
             endpoint,
             web_port,
         } => {
-            if let Err(e) = run_tunnel(json, port, &address, endpoint.as_deref(), web_port).await {
+            if let Err(e) = run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port).await {
                 eprintln!("codex-tunnel: error: {}", e);
                 std::process::exit(1);
             }
@@ -124,6 +130,7 @@ async fn main() {
 
 async fn run_tunnel(
     json: bool,
+    show_qr: bool,
     port: u16,
     address: &str,
     endpoint: Option<&str>,
@@ -167,16 +174,17 @@ async fn run_tunnel(
     configure_interface_by_name(tunnel.device_name(), address)?;
     log::info!("Interface configured with {}", address);
 
-    // 4. Output configuration as JSON
-    if json {
-        let client_config =
-            generate_client_config(&wg_config, &server_endpoint, &wg_config.server_pubkey_base64());
+    // 4. Generate client config
+    let client_config =
+        generate_client_config(&wg_config, &server_endpoint, &wg_config.server_pubkey_base64());
 
+    // 5. Output configuration as JSON (if requested)
+    if json {
         let config = TunnelConfig {
             wg_ip: wg_ip.clone(),
             listen_port: port,
             server_pubkey: wg_config.server_pubkey_base64(),
-            client_config,
+            client_config: client_config.clone(),
             web_url: format!("http://{}:{}", wg_ip, web_port),
         };
 
@@ -187,10 +195,19 @@ async fn run_tunnel(
         );
     }
 
-    log::info!("Tunnel ready, waiting for shutdown signal (SIGTERM)...");
+    // 6. Display QR code (if requested)
+    if show_qr {
+        if let Err(e) = qr::print_qr_code(&client_config) {
+            log::warn!("Failed to print QR code: {}", e);
+        }
+        eprintln!("Web URL: http://{}:{}", wg_ip, web_port);
+        eprintln!();
+    }
 
-    // 5. Block until shutdown signal
-    wait_for_shutdown().await;
+    log::info!("Tunnel ready, waiting for connections...");
+
+    // 7. Monitor connection status while waiting for shutdown
+    monitor_and_wait(&tunnel).await;
 
     log::info!("Shutting down...");
 
@@ -198,8 +215,60 @@ async fn run_tunnel(
     Ok(())
 }
 
-/// Wait for shutdown signal (SIGTERM or SIGINT)
-async fn wait_for_shutdown() {
+/// Monitor peer connection status while waiting for shutdown signal
+async fn monitor_and_wait(tunnel: &WireGuardTunnel) {
+    use std::time::Duration;
+    use tokio::time::interval;
+
+    let mut check_interval = interval(Duration::from_secs(5));
+    let mut connected = false;
+    let mut last_rx_bytes = 0u64;
+    let mut last_tx_bytes = 0u64;
+
+    loop {
+        tokio::select! {
+            _ = shutdown_signal() => {
+                break;
+            }
+            _ = check_interval.tick() => {
+                match tunnel.get_peer_status().await {
+                    Ok(Some(status)) => {
+                        if status.last_handshake_secs.is_some() && !connected {
+                            connected = true;
+                            log::info!("Peer connected! Handshake established.");
+                        }
+
+                        // Log traffic if there's activity
+                        if connected {
+                            let rx_delta = status.rx_bytes.saturating_sub(last_rx_bytes);
+                            let tx_delta = status.tx_bytes.saturating_sub(last_tx_bytes);
+
+                            if rx_delta > 0 || tx_delta > 0 {
+                                log::debug!(
+                                    "Traffic: rx={} bytes (+{}), tx={} bytes (+{})",
+                                    status.rx_bytes, rx_delta,
+                                    status.tx_bytes, tx_delta
+                                );
+                            }
+
+                            last_rx_bytes = status.rx_bytes;
+                            last_tx_bytes = status.tx_bytes;
+                        }
+                    }
+                    Ok(None) => {
+                        // No peer configured (shouldn't happen)
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to get peer status: {}", e);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Returns when a shutdown signal is received
+async fn shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
@@ -221,7 +290,6 @@ async fn wait_for_shutdown() {
 
     #[cfg(not(unix))]
     {
-        // On non-Unix, just wait for Ctrl+C
         tokio::signal::ctrl_c()
             .await
             .expect("failed to install Ctrl+C handler");

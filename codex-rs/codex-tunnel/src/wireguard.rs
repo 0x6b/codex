@@ -72,8 +72,7 @@ pub struct WireGuardTunnel {
     /// Device handle (keeps the tunnel running)
     _device: DeviceHandle<DefaultDeviceTransports>,
 
-    /// API client for runtime configuration (currently unused but kept for future use)
-    #[allow(dead_code)]
+    /// API client for runtime configuration and status queries
     api: ApiClient,
 
     /// TUN device name
@@ -216,6 +215,38 @@ impl WireGuardTunnel {
     pub fn device_name(&self) -> &str {
         &self.device_name
     }
+
+    /// Get peer status (for monitoring connections)
+    pub async fn get_peer_status(&self) -> Result<Option<PeerStatus>, WireGuardError> {
+        let response = self
+            .api
+            .send(gotatun::device::api::command::Get::default())
+            .await
+            .map_err(|e| WireGuardError::ConfigFailed(format!("get status: {}", e)))?;
+
+        if let gotatun::device::api::command::Response::Get(get_response) = response {
+            if let Some(peer) = get_response.peers.first() {
+                return Ok(Some(PeerStatus {
+                    last_handshake_secs: peer.last_handshake_time_sec,
+                    rx_bytes: peer.rx_bytes.unwrap_or(0),
+                    tx_bytes: peer.tx_bytes.unwrap_or(0),
+                }));
+            }
+        }
+
+        Ok(None)
+    }
+}
+
+/// Peer connection status
+#[derive(Debug, Clone)]
+pub struct PeerStatus {
+    /// Seconds since last handshake (None if never)
+    pub last_handshake_secs: Option<u64>,
+    /// Bytes received
+    pub rx_bytes: u64,
+    /// Bytes transmitted
+    pub tx_bytes: u64,
 }
 
 /// WireGuard tunnel errors
