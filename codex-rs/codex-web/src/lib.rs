@@ -20,7 +20,7 @@ mod server;
 mod websocket;
 
 pub use api::{AppState, EventLog};
-pub use events::{EventPayload, ServerEvent};
+pub use events::{Event, EventEnvelope, RedactedParams, ServerEvent};
 pub use server::WebServer;
 pub use websocket::WebSocketState;
 
