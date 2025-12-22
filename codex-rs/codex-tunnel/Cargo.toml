@@ -33,6 +33,7 @@ rand = "0.8"
 # Platform-specific
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["net", "ioctl", "socket", "user"] }
+libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # macOS-specific dependencies for utun
