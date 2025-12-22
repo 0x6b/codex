@@ -119,7 +119,7 @@ async fn main() {
             web_port,
         } => {
             if let Err(e) = run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port).await {
-                eprintln!("codex-tunnel: error: {}", e);
+                eprintln!("codex-tunnel: error: {e}");
                 std::process::exit(1);
             }
         }
@@ -146,11 +146,11 @@ async fn run_tunnel(
         }
     }
 
-    log::info!("Starting tunnel: port={}, address={}", port, address);
+    log::info!("Starting tunnel: port={port}, address={address}");
 
     // Resolve endpoint (auto-detect LAN IP if not specified)
     let server_endpoint = resolve_endpoint(endpoint)?;
-    log::info!("Endpoint: {}", server_endpoint);
+    log::info!("Endpoint: {server_endpoint}");
 
     // Parse address to extract IP (without CIDR) and client IP
     let wg_ip = address
@@ -169,12 +169,13 @@ async fn run_tunnel(
     // 2. Create and start WireGuard tunnel (creates TUN device internally)
     log::info!("Creating WireGuard tunnel...");
     let tunnel = WireGuardTunnel::start(&wg_config, client_ip).await?;
-    log::info!("WireGuard tunnel created on device: {}", tunnel.device_name());
+    let device_name = tunnel.device_name();
+    log::info!("WireGuard tunnel created on device: {device_name}");
 
     // 3. Configure interface with IP address
     log::info!("Configuring interface...");
-    configure_interface_by_name(tunnel.device_name(), address)?;
-    log::info!("Interface configured with {}", address);
+    configure_interface_by_name(device_name, address)?;
+    log::info!("Interface configured with {address}");
 
     // 4. Generate client config
     let client_config =
@@ -187,27 +188,26 @@ async fn run_tunnel(
             listen_port: port,
             server_pubkey: wg_config.server_pubkey_base64(),
             client_config: client_config.clone(),
-            web_url: format!("http://{}:{}", wg_ip, web_port),
+            web_url: format!("http://{wg_ip}:{web_port}"),
         };
 
         // JSON to stdout (single line) - only JSON goes to stdout
-        println!(
-            "{}",
-            serde_json::to_string(&config).map_err(|e| format!("JSON serialization failed: {}", e))?
-        );
+        let config_json =
+            serde_json::to_string(&config).map_err(|e| format!("JSON serialization failed: {e}"))?;
+        println!("{config_json}");
     }
 
     // 6. Display QR codes (if requested)
     if show_qr {
         // WireGuard config QR (for setting up tunnel)
         if let Err(e) = qr::print_qr_code(&client_config) {
-            log::warn!("Failed to print WireGuard QR code: {}", e);
+            log::warn!("Failed to print WireGuard QR code: {e}");
         }
 
         // Web URL QR (for opening in browser after tunnel is connected)
-        let web_url = format!("http://{}:{}", wg_ip, web_port);
+        let web_url = format!("http://{wg_ip}:{web_port}");
         if let Err(e) = qr::print_qr_code_with_header(&web_url, "Scan this QR code to open Web UI:") {
-            log::warn!("Failed to print Web URL QR code: {}", e);
+            log::warn!("Failed to print Web URL QR code: {e}");
         }
     }
 
@@ -247,26 +247,26 @@ async fn monitor_and_wait(tunnel: &WireGuardTunnel) {
 
                         // Log traffic if there's activity
                         if connected {
-                            let rx_delta = status.rx_bytes.saturating_sub(last_rx_bytes);
-                            let tx_delta = status.tx_bytes.saturating_sub(last_tx_bytes);
+                            let rx = status.rx_bytes;
+                            let tx = status.tx_bytes;
+                            let rx_delta = rx.saturating_sub(last_rx_bytes);
+                            let tx_delta = tx.saturating_sub(last_tx_bytes);
 
                             if rx_delta > 0 || tx_delta > 0 {
                                 log::debug!(
-                                    "Traffic: rx={} bytes (+{}), tx={} bytes (+{})",
-                                    status.rx_bytes, rx_delta,
-                                    status.tx_bytes, tx_delta
+                                    "Traffic: rx={rx} bytes (+{rx_delta}), tx={tx} bytes (+{tx_delta})"
                                 );
                             }
 
-                            last_rx_bytes = status.rx_bytes;
-                            last_tx_bytes = status.tx_bytes;
+                            last_rx_bytes = rx;
+                            last_tx_bytes = tx;
                         }
                     }
                     Ok(None) => {
                         // No peer configured (shouldn't happen)
                     }
                     Err(e) => {
-                        log::warn!("Failed to get peer status: {}", e);
+                        log::warn!("Failed to get peer status: {e}");
                     }
                 }
             }
@@ -280,26 +280,60 @@ async fn shutdown_signal() {
     {
         use tokio::signal::unix::{SignalKind, signal};
 
-        let mut sigterm =
-            signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
-        let mut sigint =
-            signal(SignalKind::interrupt()).expect("failed to install SIGINT handler");
+        let sigterm = signal(SignalKind::terminate());
+        let sigint = signal(SignalKind::interrupt());
 
-        tokio::select! {
-            _ = sigterm.recv() => {
-                eprintln!("codex-tunnel: received SIGTERM");
+        match (sigterm, sigint) {
+            (Ok(mut sigterm), Ok(mut sigint)) => {
+                tokio::select! {
+                    _ = sigterm.recv() => {
+                        eprintln!("codex-tunnel: received SIGTERM");
+                    }
+                    _ = sigint.recv() => {
+                        eprintln!("codex-tunnel: received SIGINT");
+                    }
+                }
             }
-            _ = sigint.recv() => {
-                eprintln!("codex-tunnel: received SIGINT");
+            (Ok(mut sigterm), Err(err)) => {
+                log::warn!("Failed to install SIGINT handler: {err}");
+                tokio::select! {
+                    _ = sigterm.recv() => {
+                        eprintln!("codex-tunnel: received SIGTERM");
+                    }
+                    _ = tokio::signal::ctrl_c() => {
+                        eprintln!("codex-tunnel: received Ctrl+C");
+                    }
+                }
+            }
+            (Err(err), Ok(mut sigint)) => {
+                log::warn!("Failed to install SIGTERM handler: {err}");
+                tokio::select! {
+                    _ = sigint.recv() => {
+                        eprintln!("codex-tunnel: received SIGINT");
+                    }
+                    _ = tokio::signal::ctrl_c() => {
+                        eprintln!("codex-tunnel: received Ctrl+C");
+                    }
+                }
+            }
+            (Err(sigterm_err), Err(sigint_err)) => {
+                log::warn!("Failed to install SIGTERM handler: {sigterm_err}");
+                log::warn!("Failed to install SIGINT handler: {sigint_err}");
+                if let Err(err) = tokio::signal::ctrl_c().await {
+                    log::warn!("Failed to install Ctrl+C handler: {err}");
+                } else {
+                    eprintln!("codex-tunnel: received Ctrl+C");
+                }
             }
         }
     }
 
     #[cfg(not(unix))]
     {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-        eprintln!("codex-tunnel: received Ctrl+C");
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            log::warn!("Failed to install Ctrl+C handler: {err}");
+        } else {
+            eprintln!("codex-tunnel: received Ctrl+C");
+        }
     }
 }

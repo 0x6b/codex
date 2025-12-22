@@ -110,7 +110,7 @@ impl WireGuardTunnel {
         // Parse client IP to get the server IP (replace last octet with 1)
         let client_ip: std::net::Ipv4Addr = client_allowed_ip
             .parse()
-            .map_err(|e| WireGuardError::ConfigFailed(format!("invalid client IP: {}", e)))?;
+            .map_err(|e| WireGuardError::ConfigFailed(format!("invalid client IP: {e}")))?;
         let octets = client_ip.octets();
         let server_ip = std::net::Ipv4Addr::new(octets[0], octets[1], octets[2], 1);
 
@@ -139,9 +139,9 @@ impl WireGuardTunnel {
         // Get the actual assigned device name
         let device_name = async_device
             .tun_name()
-            .map_err(|e| WireGuardError::TunCreationFailed(format!("failed to get name: {}", e)))?;
+            .map_err(|e| WireGuardError::TunCreationFailed(format!("failed to get name: {e}")))?;
 
-        log::info!("Created TUN device: {}", device_name);
+        log::info!("Created TUN device: {device_name}");
 
         // 2. Wrap in platform-specific TUN device wrapper
         // On macOS, we need to handle the 4-byte AF header that utun adds/expects
@@ -178,21 +178,21 @@ impl WireGuardTunnel {
         let response = api_client
             .send(set_cmd)
             .await
-            .map_err(|e| WireGuardError::ConfigFailed(format!("set key/port: {}", e)))?;
+            .map_err(|e| WireGuardError::ConfigFailed(format!("set key/port: {e}")))?;
 
-        if let gotatun::device::api::command::Response::Set(set_response) = response {
-            if set_response.errno != 0 {
-                return Err(WireGuardError::ConfigFailed(format!(
-                    "set key/port failed with errno {}",
-                    set_response.errno
-                )));
-            }
+        if let gotatun::device::api::command::Response::Set(set_response) = response
+            && set_response.errno != 0
+        {
+            let errno = set_response.errno;
+            return Err(WireGuardError::ConfigFailed(format!(
+                "set key/port failed with errno {errno}"
+            )));
         }
 
+        let listen_port = config.listen_port;
+        let server_pubkey = config.server_pubkey_base64();
         log::info!(
-            "WireGuard configured: port={}, pubkey={}",
-            config.listen_port,
-            config.server_pubkey_base64()
+            "WireGuard configured: port={listen_port}, pubkey={server_pubkey}"
         );
 
         // 6. Add the client peer with restricted AllowedIPs
@@ -217,21 +217,18 @@ impl WireGuardTunnel {
         let response = api_client
             .send(set_cmd)
             .await
-            .map_err(|e| WireGuardError::ConfigFailed(format!("add peer: {}", e)))?;
+            .map_err(|e| WireGuardError::ConfigFailed(format!("add peer: {e}")))?;
 
-        if let gotatun::device::api::command::Response::Set(set_response) = response {
-            if set_response.errno != 0 {
-                return Err(WireGuardError::ConfigFailed(format!(
-                    "add peer failed with errno {}",
-                    set_response.errno
-                )));
-            }
+        if let gotatun::device::api::command::Response::Set(set_response) = response
+            && set_response.errno != 0
+        {
+            let errno = set_response.errno;
+            return Err(WireGuardError::ConfigFailed(format!(
+                "add peer failed with errno {errno}"
+            )));
         }
 
-        log::info!(
-            "Added peer: allowed_ip={}/32",
-            client_allowed_ip
-        );
+        log::info!("Added peer: allowed_ip={client_allowed_ip}/32");
 
         Ok(WireGuardTunnel {
             _device: device,
@@ -251,16 +248,16 @@ impl WireGuardTunnel {
             .api
             .send(gotatun::device::api::command::Get::default())
             .await
-            .map_err(|e| WireGuardError::ConfigFailed(format!("get status: {}", e)))?;
+            .map_err(|e| WireGuardError::ConfigFailed(format!("get status: {e}")))?;
 
-        if let gotatun::device::api::command::Response::Get(get_response) = response {
-            if let Some(peer) = get_response.peers.first() {
-                return Ok(Some(PeerStatus {
-                    last_handshake_secs: peer.last_handshake_time_sec,
-                    rx_bytes: peer.rx_bytes.unwrap_or(0),
-                    tx_bytes: peer.tx_bytes.unwrap_or(0),
-                }));
-            }
+        if let gotatun::device::api::command::Response::Get(get_response) = response
+            && let Some(peer) = get_response.peers.first()
+        {
+            return Ok(Some(PeerStatus {
+                last_handshake_secs: peer.last_handshake_time_sec,
+                rx_bytes: peer.rx_bytes.unwrap_or(0),
+                tx_bytes: peer.tx_bytes.unwrap_or(0),
+            }));
         }
 
         Ok(None)
