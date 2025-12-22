@@ -26,11 +26,17 @@
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-mod tun;
-mod interface;
-mod wireguard;
-mod network;
 mod config;
+mod interface;
+mod network;
+mod tun;
+mod wireguard;
+
+use config::generate_client_config;
+use interface::configure_interface;
+use network::resolve_endpoint;
+use tun::TunDevice;
+use wireguard::WireGuardConfig;
 
 /// Codex Tunnel - Privileged WireGuard tunnel helper
 #[derive(Parser)]
@@ -89,7 +95,8 @@ struct TunnelConfig {
     web_url: String,
 }
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let cli = Cli::parse();
 
     match cli.command {
@@ -100,55 +107,124 @@ fn main() {
             endpoint,
             web_port,
         } => {
-            // Must be root
-            #[cfg(unix)]
-            {
-                if !nix::unistd::geteuid().is_root() {
-                    eprintln!("codex-tunnel: must run as root (use sudo)");
-                    std::process::exit(1);
-                }
+            if let Err(e) = run_tunnel(json, port, &address, endpoint.as_deref(), web_port).await {
+                eprintln!("codex-tunnel: error: {}", e);
+                std::process::exit(1);
             }
-
-            eprintln!("codex-tunnel: starting tunnel...");
-            eprintln!("codex-tunnel: port={}, address={}", port, address);
-
-            if let Some(ref ep) = endpoint {
-                eprintln!("codex-tunnel: endpoint={}", ep);
-            } else {
-                eprintln!("codex-tunnel: endpoint=auto-detect");
-            }
-
-            // TODO: Implement tunnel creation
-            // 1. Create TUN device
-            // 2. Configure interface
-            // 3. Start WireGuard with gotatun
-            // 4. Generate keypairs
-            // 5. Output config
-            // 6. Block until shutdown
-
-            if json {
-                // Placeholder config - will be replaced with real implementation
-                let config = TunnelConfig {
-                    wg_ip: "10.100.0.1".to_string(),
-                    listen_port: port,
-                    server_pubkey: "PLACEHOLDER".to_string(),
-                    client_config: "[Interface]\nPrivateKey = PLACEHOLDER\n".to_string(),
-                    web_url: format!("http://10.100.0.1:{}", web_port),
-                };
-
-                // JSON to stdout (single line)
-                println!("{}", serde_json::to_string(&config).unwrap_or_default());
-            }
-
-            eprintln!("codex-tunnel: ready, waiting for shutdown...");
-
-            // TODO: Block until shutdown signal
-            // For now, just exit
-            eprintln!("codex-tunnel: (not yet implemented - exiting)");
         }
 
         Command::Down => {
             eprintln!("codex-tunnel: down command (usually not needed - just kill the process)");
         }
+    }
+}
+
+async fn run_tunnel(
+    json: bool,
+    port: u16,
+    address: &str,
+    endpoint: Option<&str>,
+    web_port: u16,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Must be root
+    #[cfg(unix)]
+    {
+        if !nix::unistd::geteuid().is_root() {
+            return Err("must run as root (use sudo)".into());
+        }
+    }
+
+    eprintln!("codex-tunnel: starting tunnel...");
+    eprintln!("codex-tunnel: port={}, address={}", port, address);
+
+    // Resolve endpoint (auto-detect LAN IP if not specified)
+    let server_endpoint = resolve_endpoint(endpoint)?;
+    eprintln!("codex-tunnel: endpoint={}", server_endpoint);
+
+    // 1. Create TUN device
+    eprintln!("codex-tunnel: creating TUN device...");
+    let tun_device = TunDevice::create()?;
+    eprintln!("codex-tunnel: created TUN device: {}", tun_device.name);
+
+    // 2. Configure interface with IP address
+    eprintln!("codex-tunnel: configuring interface...");
+    configure_interface(&tun_device, address)?;
+    eprintln!("codex-tunnel: interface configured with {}", address);
+
+    // 3. Generate WireGuard keypairs
+    let wg_config = WireGuardConfig::generate(port);
+    eprintln!("codex-tunnel: generated ephemeral keypairs");
+
+    // 4. Start WireGuard tunnel with gotatun
+    // TODO: Implement WireGuardTunnel::start() with gotatun
+    // For now, we have the TUN device and keys ready
+    eprintln!("codex-tunnel: WireGuard tunnel setup (gotatun integration pending)");
+
+    // Extract WG IP (without CIDR)
+    let wg_ip = address
+        .split('/')
+        .next()
+        .ok_or("invalid address format")?
+        .to_string();
+
+    // 5. Output configuration as JSON
+    if json {
+        let client_config =
+            generate_client_config(&wg_config, &server_endpoint, &wg_config.server_pubkey_base64());
+
+        let config = TunnelConfig {
+            wg_ip: wg_ip.clone(),
+            listen_port: port,
+            server_pubkey: wg_config.server_pubkey_base64(),
+            client_config,
+            web_url: format!("http://{}:{}", wg_ip, web_port),
+        };
+
+        // JSON to stdout (single line) - only JSON goes to stdout
+        println!(
+            "{}",
+            serde_json::to_string(&config).map_err(|e| format!("JSON serialization failed: {}", e))?
+        );
+    }
+
+    eprintln!("codex-tunnel: ready, waiting for shutdown signal (SIGTERM)...");
+
+    // 6. Block until shutdown signal
+    wait_for_shutdown().await;
+
+    eprintln!("codex-tunnel: shutting down...");
+
+    // TUN device cleanup happens automatically via Drop
+    Ok(())
+}
+
+/// Wait for shutdown signal (SIGTERM or SIGINT)
+async fn wait_for_shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut sigterm =
+            signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
+        let mut sigint =
+            signal(SignalKind::interrupt()).expect("failed to install SIGINT handler");
+
+        tokio::select! {
+            _ = sigterm.recv() => {
+                eprintln!("codex-tunnel: received SIGTERM");
+            }
+            _ = sigint.recv() => {
+                eprintln!("codex-tunnel: received SIGINT");
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        // On non-Unix, just wait for Ctrl+C
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+        eprintln!("codex-tunnel: received Ctrl+C");
     }
 }
