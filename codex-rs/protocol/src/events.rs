@@ -154,6 +154,15 @@ pub enum Event {
     /// Response complete
     ResponseComplete,
 
+    /// User input submitted (for syncing across interfaces)
+    UserInputSubmitted {
+        /// The text content submitted
+        content: String,
+        /// Source of the input (e.g., "tui", "web")
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+
     /// Error occurred
     Error {
         /// Error message

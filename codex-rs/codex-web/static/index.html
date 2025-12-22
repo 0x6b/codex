@@ -281,6 +281,11 @@
             background: #1e3a5f;
         }
 
+        .event.user-input.remote {
+            border-left-color: #8b5cf6;
+            background: #2a1e4a;
+        }
+
         .event.user-input .event-content {
             color: var(--fg);
         }
@@ -496,6 +501,23 @@
                     currentResponseText = '';
                 }
                 setActivity('idle', 'Ready for input');
+                return;
+            }
+
+            // Handle user input from other sources (e.g., TUI)
+            if (event.type === 'user_input_submitted') {
+                const el = document.createElement('div');
+                el.className = 'event user-input remote';
+                el.innerHTML = `
+                    <div class="event-header">
+                        <span class="event-type">${event.source || 'Remote'}</span>
+                        <span class="event-time">${new Date(event.ts).toLocaleTimeString()}</span>
+                    </div>
+                    <div class="event-content">${escapeHtml(event.content)}</div>
+                `;
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                setActivity('working', 'Thinking...');
                 return;
             }
 

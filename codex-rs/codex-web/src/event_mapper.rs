@@ -36,6 +36,12 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
             message: e.message.clone(),
         }),
 
+        // User messages (for syncing across interfaces)
+        EventMsg::UserMessage(e) => Some(Event::UserInputSubmitted {
+            content: e.message.clone(),
+            source: Some("tui".to_string()),
+        }),
+
         // Exec approval requests (tool call proposed)
         EventMsg::ExecApprovalRequest(e) => Some(Event::ToolCallProposed {
             call_id: e.call_id.clone(),
@@ -116,7 +122,6 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
         | EventMsg::TaskStarted(_)
         | EventMsg::TokenCount(_)
         | EventMsg::AgentMessage(_)
-        | EventMsg::UserMessage(_)
         | EventMsg::AgentReasoning(_)
         | EventMsg::AgentReasoningRawContent(_)
         | EventMsg::AgentReasoningRawContentDelta(_)

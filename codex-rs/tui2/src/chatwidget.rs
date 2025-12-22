@@ -335,6 +335,8 @@ pub(crate) struct ChatWidget {
     feedback: codex_feedback::CodexFeedback,
     // Current session rollout path (if known)
     current_rollout_path: Option<PathBuf>,
+    // Last locally submitted message (for deduplication when syncing)
+    last_local_submission: Option<String>,
 }
 
 struct UserMessage {
@@ -1341,6 +1343,7 @@ impl ChatWidget {
             last_rendered_width: std::cell::Cell::new(None),
             feedback,
             current_rollout_path: None,
+            last_local_submission: None,
         };
 
         widget.prefetch_rate_limits();
@@ -1426,6 +1429,7 @@ impl ChatWidget {
             last_rendered_width: std::cell::Cell::new(None),
             feedback,
             current_rollout_path: None,
+            last_local_submission: None,
         };
 
         widget.prefetch_rate_limits();
@@ -1780,6 +1784,8 @@ impl ChatWidget {
 
         // Only show the text portion in conversation history.
         if !text.is_empty() {
+            // Track for deduplication when syncing with other UIs
+            self.last_local_submission = Some(text.clone());
             self.add_to_history(history_cell::new_user_prompt(text));
         }
         self.needs_final_message_separator = false;
@@ -1911,8 +1917,20 @@ impl ChatWidget {
                 ..
             }) => self.on_stream_error(message, additional_details),
             EventMsg::UserMessage(ev) => {
-                if from_replay {
+                // Handle user messages from other sources (e.g., web UI) or during replay
+                let message = ev.message.trim();
+                let is_duplicate = self
+                    .last_local_submission
+                    .as_ref()
+                    .is_some_and(|last| last.trim() == message);
+
+                if from_replay || !is_duplicate {
                     self.on_user_message_event(ev);
+                }
+
+                // Clear dedup tracking after processing
+                if !from_replay {
+                    self.last_local_submission = None;
                 }
             }
             EventMsg::EnteredReviewMode(review_request) => {
