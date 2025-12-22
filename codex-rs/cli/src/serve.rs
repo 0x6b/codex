@@ -3,8 +3,10 @@
 //! Runs Codex with a WireGuard tunnel for remote access from phone/tablet.
 
 use std::io::{BufRead, BufReader};
+use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
 
+use codex_web::{WebServer, WebServerConfig};
 use serde::Deserialize;
 
 use crate::ServeCommand;
@@ -176,6 +178,24 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     // Spawn tunnel
     let mut tunnel = TunnelHandle::spawn(&cmd)?;
 
+    // Parse bind address from tunnel config
+    let bind_addr: SocketAddr = format!("{}:{}", tunnel.config.wg_ip, cmd.web_port)
+        .parse()
+        .map_err(|e| anyhow::anyhow!("Invalid bind address: {}", e))?;
+
+    // Get workspace (current directory)
+    let workspace = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".to_string());
+
+    // Generate session ID
+    let session_id = uuid::Uuid::new_v4().to_string();
+
+    // Start web server
+    eprintln!("Starting web server on {}...", bind_addr);
+    let web_config = WebServerConfig::new(bind_addr);
+    let web_server = WebServer::bind(web_config, session_id.clone(), workspace.clone()).await?;
+
     eprintln!();
     eprintln!("Web UI: {}", tunnel.config.web_url);
     eprintln!();
@@ -183,17 +203,23 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     eprintln!("Press Ctrl+C to stop.");
     eprintln!();
 
-    // TODO: Step 1040 - Implement serve mode main loop
-    // 1. Start web server on wg_ip:web_port
-    // 2. Run Codex with EventBus connected to web
-    // 3. Handle shutdown
+    // Run web server in background
+    let server_handle = tokio::spawn(async move {
+        if let Err(e) = web_server.run().await {
+            eprintln!("Web server error: {}", e);
+        }
+    });
 
-    // For now, just wait for Ctrl+C
+    // Wait for shutdown signal
     tokio::signal::ctrl_c().await?;
 
     eprintln!();
     eprintln!("Shutting down...");
 
+    // Abort web server
+    server_handle.abort();
+
+    // Terminate tunnel
     tunnel.terminate()?;
     tunnel.wait()?;
 
