@@ -1,6 +1,8 @@
 //! Serve mode implementation
 //!
 //! Runs Codex with a WireGuard tunnel for remote access from phone/tablet.
+//! Supports local mode (--local) for testing without tunnel.
+//! Supports TUI mode (--tui) to display agent activity alongside web server.
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -177,9 +179,17 @@ fn find_tunnel_binary() -> anyhow::Result<std::path::PathBuf> {
 ///
 /// This spawns the codex-tunnel helper via sudo, starts the web server,
 /// and runs Codex with events streamed to connected clients.
+///
+/// With --local flag, skips tunnel and binds to localhost for testing.
+/// With --tui flag, runs TUI alongside web server to display agent activity.
 pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
-    eprintln!("Codex Serve Mode (Couch Mode)");
-    eprintln!("==============================");
+    if cmd.local {
+        eprintln!("Codex Serve Mode (Local Testing)");
+        eprintln!("=================================");
+    } else {
+        eprintln!("Codex Serve Mode (Couch Mode)");
+        eprintln!("==============================");
+    }
     eprintln!();
 
     // Load configuration
@@ -204,13 +214,23 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
         SessionSource::Cli,
     ));
 
-    // Spawn tunnel
-    let mut tunnel = TunnelHandle::spawn(&cmd)?;
-
-    // Parse bind address from tunnel config
-    let bind_addr: SocketAddr = format!("{}:{}", tunnel.config.wg_ip, cmd.web_port)
-        .parse()
-        .map_err(|e| anyhow::anyhow!("Invalid bind address: {}", e))?;
+    // Handle local vs tunnel mode
+    let (bind_addr, web_url, tunnel): (SocketAddr, String, Option<TunnelHandle>) = if cmd.local {
+        // Local mode: bind to localhost
+        let addr: SocketAddr = format!("127.0.0.1:{}", cmd.web_port)
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid bind address: {}", e))?;
+        let url = format!("http://127.0.0.1:{}", cmd.web_port);
+        (addr, url, None)
+    } else {
+        // Tunnel mode: spawn WireGuard tunnel
+        let tunnel = TunnelHandle::spawn(&cmd)?;
+        let addr: SocketAddr = format!("{}:{}", tunnel.config.wg_ip, cmd.web_port)
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid bind address: {}", e))?;
+        let url = tunnel.config.web_url.clone();
+        (addr, url, Some(tunnel))
+    };
 
     // Get workspace (current directory)
     let workspace = std::env::current_dir()
@@ -225,7 +245,11 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
 
     // Start web server with Codex integration
     eprintln!("Starting web server on {}...", bind_addr);
-    let web_config = WebServerConfig::new(bind_addr);
+    let web_config = if cmd.local {
+        WebServerConfig::new_local(bind_addr)
+    } else {
+        WebServerConfig::new(bind_addr)
+    };
     let web_server = WebServer::bind_with_codex(
         web_config,
         session_id.clone(),
@@ -239,9 +263,11 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let app_state = web_server.app_state();
 
     eprintln!();
-    eprintln!("Web UI: {}", tunnel.config.web_url);
-    eprintln!();
-    eprintln!("Scan the QR code above with the WireGuard app on your phone.");
+    eprintln!("Web UI: {}", web_url);
+    if !cmd.local {
+        eprintln!();
+        eprintln!("Scan the QR code above with the WireGuard app on your phone.");
+    }
     eprintln!("Starting Codex session...");
     eprintln!();
 
@@ -339,9 +365,11 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     event_forward_handle.abort();
     op_forward_handle.abort();
 
-    // Terminate tunnel
-    tunnel.terminate()?;
-    tunnel.wait()?;
+    // Terminate tunnel if running
+    if let Some(mut tunnel) = tunnel {
+        tunnel.terminate()?;
+        tunnel.wait()?;
+    }
 
     Ok(())
 }

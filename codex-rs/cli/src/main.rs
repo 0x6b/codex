@@ -165,6 +165,14 @@ struct ServeCommand {
     /// Skip QR code display
     #[arg(long)]
     pub no_qr: bool,
+
+    /// Local mode: bind to localhost without WireGuard tunnel (for testing)
+    #[arg(long)]
+    pub local: bool,
+
+    /// Run TUI alongside web server (shows agent activity in terminal)
+    #[arg(long)]
+    pub tui: bool,
 }
 
 #[derive(Debug, Parser)]

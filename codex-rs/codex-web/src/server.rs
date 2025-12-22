@@ -44,8 +44,8 @@ impl WebServer {
         session_id: String,
         workspace: String,
     ) -> Result<Self, WebServerError> {
-        // Validate bind address (security: only allow WireGuard interface)
-        validate_bind_address(&config.bind_addr)?;
+        // Validate bind address (security check)
+        validate_bind_address(&config)?;
 
         let listener = TcpListener::bind(config.bind_addr)
             .await
@@ -82,8 +82,8 @@ impl WebServer {
         workspace: String,
         op_tx: mpsc::UnboundedSender<Op>,
     ) -> Result<Self, WebServerError> {
-        // Validate bind address (security: only allow WireGuard interface)
-        validate_bind_address(&config.bind_addr)?;
+        // Validate bind address (security check)
+        validate_bind_address(&config)?;
 
         let listener = TcpListener::bind(config.bind_addr)
             .await
@@ -135,9 +135,9 @@ impl WebServer {
     }
 }
 
-/// Validate that the bind address is safe (WireGuard interface only)
-fn validate_bind_address(addr: &SocketAddr) -> Result<(), WebServerError> {
-    let ip = addr.ip();
+/// Validate that the bind address is safe
+fn validate_bind_address(config: &WebServerConfig) -> Result<(), WebServerError> {
+    let ip = config.bind_addr.ip();
 
     // Reject unspecified (0.0.0.0)
     if ip.is_unspecified() {
@@ -146,10 +146,15 @@ fn validate_bind_address(addr: &SocketAddr) -> Result<(), WebServerError> {
         ));
     }
 
-    // Reject loopback (127.0.0.1)
+    // Allow loopback if explicitly configured
     if ip.is_loopback() {
+        if config.allow_localhost {
+            log::info!("Binding to localhost (local mode enabled)");
+            return Ok(());
+        }
         return Err(WebServerError::InvalidBindAddress(
-            "binding to loopback is not allowed (use WireGuard interface IP)".to_string(),
+            "binding to loopback is not allowed (use --local flag or WireGuard interface IP)"
+                .to_string(),
         ));
     }
 

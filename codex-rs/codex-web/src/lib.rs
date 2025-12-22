@@ -29,14 +29,27 @@ pub use websocket::{ApprovalType, PendingApproval, WebSocketState};
 /// Web server configuration
 #[derive(Debug, Clone)]
 pub struct WebServerConfig {
-    /// Address to bind to (must be WireGuard interface IP)
+    /// Address to bind to (must be WireGuard interface IP unless allow_localhost is true)
     pub bind_addr: SocketAddr,
+    /// Allow binding to localhost (for testing/development)
+    pub allow_localhost: bool,
 }
 
 impl WebServerConfig {
     /// Create a new config with the given bind address
     pub fn new(bind_addr: SocketAddr) -> Self {
-        Self { bind_addr }
+        Self {
+            bind_addr,
+            allow_localhost: false,
+        }
+    }
+
+    /// Create a new config allowing localhost binding
+    pub fn new_local(bind_addr: SocketAddr) -> Self {
+        Self {
+            bind_addr,
+            allow_localhost: true,
+        }
     }
 }
 
