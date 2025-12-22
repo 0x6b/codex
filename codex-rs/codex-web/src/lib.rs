@@ -1,0 +1,46 @@
+//! Codex Web Server for Serve Mode (Couch Mode)
+//!
+//! Provides a web interface for watching and interacting with Codex remotely.
+//! Designed to be accessed over a WireGuard tunnel from a phone or tablet.
+//!
+//! ## Features
+//!
+//! - WebSocket event streaming for real-time updates
+//! - REST API for input and approvals
+//! - Mobile-friendly web UI
+//! - Binds only to WireGuard interface (security)
+
+use std::net::SocketAddr;
+
+use thiserror::Error;
+
+mod server;
+
+pub use server::WebServer;
+
+/// Web server configuration
+#[derive(Debug, Clone)]
+pub struct WebServerConfig {
+    /// Address to bind to (must be WireGuard interface IP)
+    pub bind_addr: SocketAddr,
+}
+
+impl WebServerConfig {
+    /// Create a new config with the given bind address
+    pub fn new(bind_addr: SocketAddr) -> Self {
+        Self { bind_addr }
+    }
+}
+
+/// Web server errors
+#[derive(Debug, Error)]
+pub enum WebServerError {
+    #[error("invalid bind address: {0}")]
+    InvalidBindAddress(String),
+
+    #[error("failed to bind: {0}")]
+    BindFailed(String),
+
+    #[error("server error: {0}")]
+    ServerError(String),
+}

@@ -1,0 +1,35 @@
+[package]
+name = "codex-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web server for Codex serve mode (Couch Mode)"
+
+[lib]
+name = "codex_web"
+path = "src/lib.rs"
+
+[dependencies]
+# Web framework
+axum = { workspace = true, features = ["ws", "tokio", "http1"] }
+tower-http = { workspace = true, features = ["fs", "cors"] }
+
+# Async runtime
+tokio = { workspace = true, features = ["net", "sync"] }
+tokio-stream = { workspace = true }
+
+# Serialization
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+# Error handling
+thiserror = { workspace = true }
+
+# Logging
+log = { workspace = true }
+
+# Internal
+codex-protocol = { workspace = true }
+
+[lints]
+workspace = true
