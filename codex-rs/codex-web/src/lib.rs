@@ -15,11 +15,13 @@ use std::net::SocketAddr;
 use thiserror::Error;
 
 mod api;
+pub mod event_mapper;
 pub mod events;
 mod server;
 mod websocket;
 
 pub use api::{AppState, EventLog};
+pub use event_mapper::map_event_msg;
 pub use events::{Event, EventEnvelope, RedactedParams, ServerEvent};
 pub use server::WebServer;
 pub use websocket::WebSocketState;

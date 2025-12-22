@@ -1,0 +1,199 @@
+//! Event mapping from internal protocol events to web events
+//!
+//! Maps the rich internal `EventMsg` (~40 variants) to the simplified
+//! web `Event` (~12 variants) suitable for mobile clients.
+
+use codex_protocol::protocol::EventMsg;
+
+use crate::events::{Event, EventEnvelope, RedactedParams};
+
+/// Map an internal EventMsg to a web Event, if applicable.
+///
+/// Returns `None` for internal-only events that shouldn't be broadcast
+/// to web clients.
+pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<EventEnvelope> {
+    let event = match msg {
+        // Session events
+        EventMsg::SessionConfigured(e) => Some(Event::SessionStarted {
+            workspace: e.cwd.display().to_string(),
+        }),
+
+        // Agent response streaming
+        EventMsg::AgentMessageDelta(e) => Some(Event::ResponseChunk {
+            content: e.delta.clone(),
+        }),
+
+        // Task completion
+        EventMsg::TaskComplete(_) => Some(Event::ResponseComplete),
+
+        // Errors
+        EventMsg::Error(e) => Some(Event::Error {
+            message: e.message.clone(),
+        }),
+
+        // Exec approval requests (tool call proposed)
+        EventMsg::ExecApprovalRequest(e) => Some(Event::ToolCallProposed {
+            call_id: e.call_id.clone(),
+            tool_name: "bash".to_string(),
+            params: RedactedParams::bash_command(&e.command, 5),
+        }),
+
+        // Patch approval requests (tool call proposed)
+        EventMsg::ApplyPatchApprovalRequest(e) => Some(Event::ToolCallProposed {
+            call_id: e.call_id.clone(),
+            tool_name: "apply_patch".to_string(),
+            params: RedactedParams::summary(format!("{} file(s)", e.changes.len())),
+        }),
+
+        // Command execution started
+        EventMsg::ExecCommandBegin(e) => Some(Event::ToolCallStarted {
+            call_id: e.call_id.clone(),
+        }),
+
+        // Command execution completed
+        EventMsg::ExecCommandEnd(e) => Some(Event::ToolCallCompleted {
+            call_id: e.call_id.clone(),
+            success: e.exit_code == 0,
+            result_summary: truncate_output(&e.stdout, 200),
+        }),
+
+        // Patch application started
+        EventMsg::PatchApplyBegin(e) => Some(Event::ToolCallStarted {
+            call_id: e.call_id.clone(),
+        }),
+
+        // Patch application completed
+        EventMsg::PatchApplyEnd(e) => {
+            // Extract file paths for summary
+            let files: Vec<String> = e
+                .changes
+                .keys()
+                .take(3)
+                .map(|p| p.display().to_string())
+                .collect();
+            let summary = if e.changes.len() > 3 {
+                format!("{} and {} more", files.join(", "), e.changes.len() - 3)
+            } else {
+                files.join(", ")
+            };
+
+            Some(Event::ToolCallCompleted {
+                call_id: e.call_id.clone(),
+                success: e.success,
+                result_summary: Some(summary),
+            })
+        }
+
+        // Filter out internal-only events
+        EventMsg::Warning(_)
+        | EventMsg::ContextCompacted(_)
+        | EventMsg::TaskStarted(_)
+        | EventMsg::TokenCount(_)
+        | EventMsg::AgentMessage(_)
+        | EventMsg::UserMessage(_)
+        | EventMsg::AgentReasoning(_)
+        | EventMsg::AgentReasoningDelta(_)
+        | EventMsg::AgentReasoningRawContent(_)
+        | EventMsg::AgentReasoningRawContentDelta(_)
+        | EventMsg::AgentReasoningSectionBreak(_)
+        | EventMsg::McpStartupUpdate(_)
+        | EventMsg::McpStartupComplete(_)
+        | EventMsg::McpToolCallBegin(_)
+        | EventMsg::McpToolCallEnd(_)
+        | EventMsg::WebSearchBegin(_)
+        | EventMsg::WebSearchEnd(_)
+        | EventMsg::ExecCommandOutputDelta(_)
+        | EventMsg::TerminalInteraction(_)
+        | EventMsg::ViewImageToolCall(_)
+        | EventMsg::ElicitationRequest(_)
+        | EventMsg::DeprecationNotice(_)
+        | EventMsg::BackgroundEvent(_)
+        | EventMsg::UndoStarted(_)
+        | EventMsg::UndoCompleted(_)
+        | EventMsg::StreamError(_)
+        | EventMsg::TurnDiff(_)
+        | EventMsg::GetHistoryEntryResponse(_)
+        | EventMsg::McpListToolsResponse(_)
+        | EventMsg::ListCustomPromptsResponse(_)
+        | EventMsg::ListSkillsResponse(_) => None,
+
+        // Catch-all for any new variants we haven't explicitly handled
+        #[allow(unreachable_patterns)]
+        _ => None,
+    };
+
+    event.map(|e| {
+        *seq += 1;
+        EventEnvelope::new(*seq, session_id.to_string(), e)
+    })
+}
+
+/// Truncate output string to max_len, adding "..." if truncated
+fn truncate_output(s: &str, max_len: usize) -> Option<String> {
+    if s.is_empty() {
+        return None;
+    }
+    if s.len() <= max_len {
+        Some(s.to_string())
+    } else {
+        Some(format!("{}...", &s[..max_len]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_protocol::protocol::{AgentMessageDeltaEvent, SessionConfiguredEvent};
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_session_configured_mapping() {
+        let msg = EventMsg::SessionConfigured(SessionConfiguredEvent {
+            cwd: PathBuf::from("/home/user/project"),
+            model: "test-model".to_string(),
+            instructions: None,
+            approval_mode_cli_arg: None,
+        });
+
+        let mut seq = 0;
+        let envelope = map_event_msg(&msg, "test-session", &mut seq);
+
+        assert!(envelope.is_some());
+        let env = envelope.unwrap();
+        assert_eq!(env.seq, 1);
+        assert_eq!(env.session_id, "test-session");
+
+        if let Event::SessionStarted { workspace } = env.payload {
+            assert_eq!(workspace, "/home/user/project");
+        } else {
+            panic!("Expected SessionStarted event");
+        }
+    }
+
+    #[test]
+    fn test_agent_message_delta_mapping() {
+        let msg = EventMsg::AgentMessageDelta(AgentMessageDeltaEvent {
+            delta: "Hello, world!".to_string(),
+        });
+
+        let mut seq = 0;
+        let envelope = map_event_msg(&msg, "test-session", &mut seq);
+
+        assert!(envelope.is_some());
+        if let Event::ResponseChunk { content } = envelope.unwrap().payload {
+            assert_eq!(content, "Hello, world!");
+        } else {
+            panic!("Expected ResponseChunk event");
+        }
+    }
+
+    #[test]
+    fn test_truncate_output() {
+        assert_eq!(truncate_output("", 100), None);
+        assert_eq!(truncate_output("short", 100), Some("short".to_string()));
+        assert_eq!(
+            truncate_output("this is a longer string", 10),
+            Some("this is a ...".to_string())
+        );
+    }
+}
