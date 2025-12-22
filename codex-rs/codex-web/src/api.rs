@@ -61,7 +61,7 @@ pub async fn post_input(
     State(_state): State<Arc<AppState>>,
     Json(req): Json<InputRequest>,
 ) -> impl IntoResponse {
-    log::info!("API: Received input: {}", req.content);
+    eprintln!("[codex-web] API: Received input: {}", req.content);
 
     // TODO: Route to Codex input handler
     // For now, just acknowledge receipt
@@ -80,8 +80,8 @@ pub async fn post_approval(
     State(_state): State<Arc<AppState>>,
     Json(req): Json<ApprovalRequest>,
 ) -> impl IntoResponse {
-    log::info!(
-        "API: Received {} for tool call {}",
+    eprintln!(
+        "[codex-web] API: Received {} for tool call {}",
         if req.decision == ApprovalDecision::Approve {
             "approval"
         } else {

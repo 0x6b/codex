@@ -28,6 +28,8 @@ use serde::Serialize;
 
 mod config;
 mod interface;
+#[cfg(target_os = "macos")]
+mod macos_tun;
 mod network;
 mod qr;
 mod wireguard;

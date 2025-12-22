@@ -6,11 +6,24 @@ use std::net::IpAddr;
 
 use gotatun::device::api::{ApiClient, ApiServer};
 use gotatun::device::peer::AllowedIP;
-use gotatun::device::{DefaultDeviceTransports, DeviceConfig, DeviceHandle};
+use gotatun::device::{DeviceConfig, DeviceHandle};
+#[cfg(not(target_os = "macos"))]
+use gotatun::device::DefaultDeviceTransports;
+#[cfg(not(target_os = "macos"))]
 use gotatun::tun::tun_async_device::TunDevice;
 use gotatun::udp::socket::UdpSocketFactory;
 use gotatun::x25519::{PublicKey, StaticSecret};
 use tun::AbstractDevice;
+
+#[cfg(target_os = "macos")]
+use crate::macos_tun::MacOsTunDevice;
+
+/// Platform-specific device transports type
+#[cfg(target_os = "macos")]
+type PlatformDeviceTransports = (UdpSocketFactory, MacOsTunDevice);
+
+#[cfg(not(target_os = "macos"))]
+type PlatformDeviceTransports = DefaultDeviceTransports;
 
 /// WireGuard tunnel configuration (keypairs and port)
 pub struct WireGuardConfig {
@@ -70,7 +83,7 @@ impl WireGuardConfig {
 /// Active WireGuard tunnel
 pub struct WireGuardTunnel {
     /// Device handle (keeps the tunnel running)
-    _device: DeviceHandle<DefaultDeviceTransports>,
+    _device: DeviceHandle<PlatformDeviceTransports>,
 
     /// API client for runtime configuration and status queries
     api: ApiClient,
@@ -94,11 +107,25 @@ impl WireGuardTunnel {
         config: &WireGuardConfig,
         client_allowed_ip: &str,
     ) -> Result<Self, WireGuardError> {
+        // Parse client IP to get the server IP (replace last octet with 1)
+        let client_ip: std::net::Ipv4Addr = client_allowed_ip
+            .parse()
+            .map_err(|e| WireGuardError::ConfigFailed(format!("invalid client IP: {}", e)))?;
+        let octets = client_ip.octets();
+        let server_ip = std::net::Ipv4Addr::new(octets[0], octets[1], octets[2], 1);
+
         // 1. Create TUN device using the tun crate
         // Note: Do NOT set tun_name for auto-assignment on macOS
         // Setting tun_name("utun") fails because it tries to parse "utun"[4..] as u32
         let mut tun_config = tun::Configuration::default();
 
+        // Set the address so the tun crate doesn't use defaults
+        tun_config
+            .address(server_ip)
+            .destination(client_ip)
+            .netmask((255, 255, 255, 0));
+
+        // gotatun expects raw IP packets without BSD loopback header
         #[cfg(target_os = "macos")]
         tun_config.platform_config(|p| {
             p.packet_information(false);
@@ -116,7 +143,13 @@ impl WireGuardTunnel {
 
         log::info!("Created TUN device: {}", device_name);
 
-        // 2. Wrap in gotatun's TunDevice
+        // 2. Wrap in platform-specific TUN device wrapper
+        // On macOS, we need to handle the 4-byte AF header that utun adds/expects
+        #[cfg(target_os = "macos")]
+        let tun_device = MacOsTunDevice::new(async_device)
+            .map_err(|e| WireGuardError::TunCreationFailed(e.to_string()))?;
+
+        #[cfg(not(target_os = "macos"))]
         let tun_device = TunDevice::from_tun_device(async_device)
             .map_err(|e| WireGuardError::TunCreationFailed(e.to_string()))?;
 
@@ -128,7 +161,7 @@ impl WireGuardTunnel {
         };
 
         // 4. Create the WireGuard device handle
-        let device: DeviceHandle<DefaultDeviceTransports> = DeviceHandle::new(
+        let device: DeviceHandle<PlatformDeviceTransports> = DeviceHandle::new(
             UdpSocketFactory,
             tun_device.clone(),
             tun_device,
@@ -163,12 +196,8 @@ impl WireGuardTunnel {
         );
 
         // 6. Add the client peer with restricted AllowedIPs
-        let client_ip: IpAddr = client_allowed_ip
-            .parse()
-            .map_err(|e| WireGuardError::ConfigFailed(format!("invalid client IP: {}", e)))?;
-
         let allowed_ip = AllowedIP {
-            addr: client_ip,
+            addr: IpAddr::V4(client_ip),
             cidr: 32, // Single IP only
         };
 

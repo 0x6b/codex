@@ -161,11 +161,13 @@ fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Rou
 
 /// Serve index.html
 async fn serve_index() -> impl IntoResponse {
+    eprintln!("[codex-web] HTTP GET /");
     serve_file("index.html")
 }
 
 /// Serve static files
 async fn serve_static(axum::extract::Path(path): axum::extract::Path<String>) -> impl IntoResponse {
+    eprintln!("[codex-web] HTTP GET /{}", path);
     serve_file(&path)
 }
 
@@ -173,14 +175,24 @@ async fn serve_static(axum::extract::Path(path): axum::extract::Path<String>) ->
 fn serve_file(path: &str) -> Response<Body> {
     match STATIC_DIR.get_file(path) {
         Some(file) => {
+            let contents = file.contents();
             let mime = mime_guess::from_path(path).first_or_octet_stream();
+            eprintln!(
+                "[codex-web] Serving {} ({} bytes, {})",
+                path,
+                contents.len(),
+                mime
+            );
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.as_ref())
-                .body(Body::from(file.contents()))
+                .body(Body::from(contents))
                 .unwrap_or_else(|_| not_found())
         }
-        None => not_found(),
+        None => {
+            eprintln!("[codex-web] File not found: {}", path);
+            not_found()
+        }
     }
 }
 

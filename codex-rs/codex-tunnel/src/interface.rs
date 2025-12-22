@@ -49,10 +49,19 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     // Convert CIDR to netmask (e.g., 24 -> 255.255.255.0)
     let netmask = cidr_to_netmask(cidr);
 
+    // For macOS TUN (point-to-point), we set: local_ip dest_ip netmask
+    // The dest IP is the client (10.100.0.2 for our case)
+    let client_ip = "10.100.0.2";
+
+    eprintln!(
+        "Configuring interface: ifconfig {} inet {} {} netmask {} up",
+        device_name, ip, client_ip, netmask
+    );
+
     // Configure interface with proper netmask
     // Use absolute path - sudo strips PATH
     let status = Command::new("/sbin/ifconfig")
-        .args([device_name, "inet", ip, "netmask", &netmask, "up"])
+        .args([device_name, "inet", ip, client_ip, "netmask", &netmask, "up"])
         .status()
         .map_err(|e| InterfaceError::CommandFailed(format!("ifconfig: {}", e)))?;
 
@@ -66,23 +75,63 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     // Add route for the WireGuard subnet
     // Calculate network address from IP and CIDR
     let network = calculate_network(ip, cidr)?;
-    let status = Command::new("/sbin/route")
+
+    eprintln!(
+        "Adding route: route -n add -net {}/{} -interface {}",
+        network, cidr, device_name
+    );
+
+    // macOS route syntax: route -n add -net <network>/<cidr> -interface <dev>
+    let output = Command::new("/sbin/route")
         .args([
+            "-n",
             "add",
             "-net",
             &format!("{}/{}", network, cidr),
             "-interface",
             device_name,
         ])
-        .status()
+        .output()
         .map_err(|e| InterfaceError::CommandFailed(format!("route add: {}", e)))?;
 
-    // Route might already exist, so we don't fail on non-zero exit
-    if !status.success() {
+    if !output.status.success() {
         eprintln!(
-            "Warning: route add returned status {} (route may already exist)",
-            status
+            "Route command failed (status {}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
         );
+
+        // Try alternative syntax without CIDR
+        eprintln!(
+            "Trying alternative: route -n add -net {} -netmask {} -interface {}",
+            network, netmask, device_name
+        );
+
+        let output2 = Command::new("/sbin/route")
+            .args([
+                "-n",
+                "add",
+                "-net",
+                &network,
+                "-netmask",
+                &netmask,
+                "-interface",
+                device_name,
+            ])
+            .output();
+
+        if let Ok(o) = output2 {
+            if !o.status.success() {
+                eprintln!(
+                    "Alternative route also failed: {}",
+                    String::from_utf8_lossy(&o.stderr)
+                );
+            } else {
+                eprintln!("Alternative route succeeded");
+            }
+        }
+    } else {
+        eprintln!("Route added successfully");
     }
 
     Ok(())

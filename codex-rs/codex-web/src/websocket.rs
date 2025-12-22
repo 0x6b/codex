@@ -36,6 +36,7 @@ impl WebSocketState {
 
     /// Broadcast an event to all connected clients
     pub fn broadcast(&self, event: ServerEvent) {
+        log::debug!("Broadcasting event: {:?}", event);
         // Ignore send errors (no receivers)
         let _ = self.event_tx.send(event);
     }
@@ -52,11 +53,13 @@ pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<Arc<WebSocketState>>,
 ) -> impl IntoResponse {
+    eprintln!("[codex-web] WebSocket upgrade request");
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 /// Handle a WebSocket connection
 async fn handle_socket(socket: WebSocket, state: Arc<WebSocketState>) {
+    eprintln!("[codex-web] WebSocket connection established");
     let (mut sender, mut receiver) = socket.split();
     let mut event_rx = state.subscribe();
 
