@@ -259,6 +259,23 @@
             background: #1a2a1a;
         }
 
+        .event.thinking {
+            border-left-color: #8b5cf6;
+            background: #1a1a2a;
+        }
+
+        .event.thinking .event-type {
+            color: #8b5cf6;
+        }
+
+        .thinking-message {
+            white-space: pre-wrap;
+            font-size: 11px;
+            line-height: 1.4;
+            color: #999;
+            font-style: italic;
+        }
+
         .event.user-input {
             border-left-color: var(--accent);
             background: #1e3a5f;
@@ -366,6 +383,8 @@
         let pendingApprovals = new Map();
         let currentResponseEl = null;
         let currentResponseText = '';
+        let currentThinkingEl = null;
+        let currentThinkingText = '';
 
         function setActivity(state, text) {
             activityEl.className = state;
@@ -405,8 +424,38 @@
         }
 
         function renderEvent(event) {
+            // Handle thinking chunks - aggregate into single thinking block
+            if (event.type === 'thinking_chunk') {
+                setActivity('working', 'Thinking...');
+                if (!currentThinkingEl) {
+                    currentThinkingEl = document.createElement('div');
+                    currentThinkingEl.className = 'event thinking';
+                    currentThinkingEl.innerHTML = `
+                        <div class="event-header">
+                            <span class="event-type">Thinking</span>
+                            <span class="event-time">${new Date(event.ts).toLocaleTimeString()}</span>
+                        </div>
+                        <div class="event-content thinking-message"><span class="text"></span><span class="cursor"></span></div>
+                    `;
+                    eventsEl.appendChild(currentThinkingEl);
+                    currentThinkingText = '';
+                }
+                currentThinkingText += event.content;
+                const textEl = currentThinkingEl.querySelector('.text');
+                textEl.textContent = currentThinkingText;
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
             // Handle response chunks specially - aggregate into single message
             if (event.type === 'response_chunk') {
+                // Finalize thinking when response starts
+                if (currentThinkingEl) {
+                    const cursor = currentThinkingEl.querySelector('.cursor');
+                    if (cursor) cursor.remove();
+                    currentThinkingEl = null;
+                    currentThinkingText = '';
+                }
                 setActivity('working', 'Generating response...');
                 if (!currentResponseEl) {
                     // Start new response message
@@ -432,8 +481,15 @@
 
             // Handle response complete - finalize the response message
             if (event.type === 'response_complete') {
+                // Finalize thinking if still open
+                if (currentThinkingEl) {
+                    const cursor = currentThinkingEl.querySelector('.cursor');
+                    if (cursor) cursor.remove();
+                    currentThinkingEl = null;
+                    currentThinkingText = '';
+                }
+                // Finalize response
                 if (currentResponseEl) {
-                    // Remove cursor
                     const cursor = currentResponseEl.querySelector('.cursor');
                     if (cursor) cursor.remove();
                     currentResponseEl = null;
@@ -458,7 +514,8 @@
                     content = `Workspace: ${event.workspace}`;
                     break;
                 case 'tool_call_proposed':
-                    content = `${event.tool_name}: ${event.params_summary}`;
+                    const paramsSummary = event.params?.summary || event.params_summary || 'unknown';
+                    content = `<div>${event.tool_name}</div><div class="command-text">${escapeHtml(paramsSummary)}</div>`;
                     showApproval = true;
                     pendingApprovals.set(event.call_id, el);
                     setActivity('working', 'Awaiting approval...');

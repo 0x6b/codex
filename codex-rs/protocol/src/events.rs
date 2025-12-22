@@ -139,6 +139,12 @@ pub enum Event {
         lines_changed: u32,
     },
 
+    /// Thinking/reasoning chunk (streaming)
+    ThinkingChunk {
+        /// Thinking text content
+        content: String,
+    },
+
     /// Response chunk (streaming assistant response)
     ResponseChunk {
         /// Text content
@@ -200,7 +206,7 @@ impl RedactedParams {
     pub fn file_op(path: impl Into<String>, operation: &str) -> Self {
         let path = path.into();
         Self {
-            summary: format!("{} {}", operation, path),
+            summary: format!("{operation} {path}"),
             command_preview: None,
             file_path: Some(path),
         }

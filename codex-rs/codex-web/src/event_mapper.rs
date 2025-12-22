@@ -18,6 +18,11 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
             workspace: e.cwd.display().to_string(),
         }),
 
+        // Agent thinking/reasoning streaming
+        EventMsg::AgentReasoningDelta(e) => Some(Event::ThinkingChunk {
+            content: e.delta.clone(),
+        }),
+
         // Agent response streaming
         EventMsg::AgentMessageDelta(e) => Some(Event::ResponseChunk {
             content: e.delta.clone(),
@@ -113,7 +118,6 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
         | EventMsg::AgentMessage(_)
         | EventMsg::UserMessage(_)
         | EventMsg::AgentReasoning(_)
-        | EventMsg::AgentReasoningDelta(_)
         | EventMsg::AgentReasoningRawContent(_)
         | EventMsg::AgentReasoningRawContentDelta(_)
         | EventMsg::AgentReasoningSectionBreak(_)
