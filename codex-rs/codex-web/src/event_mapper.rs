@@ -48,18 +48,37 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
         // Command execution started
         EventMsg::ExecCommandBegin(e) => Some(Event::ToolCallStarted {
             call_id: e.call_id.clone(),
+            tool_name: Some("bash".to_string()),
+            command: Some(e.command.join(" ")),
         }),
 
         // Command execution completed
-        EventMsg::ExecCommandEnd(e) => Some(Event::ToolCallCompleted {
-            call_id: e.call_id.clone(),
-            success: e.exit_code == 0,
-            result_summary: truncate_output(&e.stdout, 200),
-        }),
+        EventMsg::ExecCommandEnd(e) => {
+            // Prefer aggregated_output, fall back to stdout+stderr
+            let output = if !e.aggregated_output.is_empty() {
+                e.aggregated_output.clone()
+            } else if !e.stderr.is_empty() && !e.stdout.is_empty() {
+                format!("{}\n{}", e.stdout, e.stderr)
+            } else if !e.stderr.is_empty() {
+                e.stderr.clone()
+            } else {
+                e.stdout.clone()
+            };
+
+            Some(Event::ToolCallCompleted {
+                call_id: e.call_id.clone(),
+                success: e.exit_code == 0,
+                result_summary: None,
+                exit_code: Some(e.exit_code),
+                output: truncate_output(&output, 2000),
+            })
+        }
 
         // Patch application started
         EventMsg::PatchApplyBegin(e) => Some(Event::ToolCallStarted {
             call_id: e.call_id.clone(),
+            tool_name: Some("apply_patch".to_string()),
+            command: None,
         }),
 
         // Patch application completed
@@ -81,6 +100,8 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
                 call_id: e.call_id.clone(),
                 success: e.success,
                 result_summary: Some(summary),
+                exit_code: None,
+                output: None,
             })
         }
 

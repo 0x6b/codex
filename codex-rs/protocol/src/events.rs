@@ -94,6 +94,12 @@ pub enum Event {
     ToolCallStarted {
         /// Tool call identifier
         call_id: String,
+        /// Tool name (e.g., "bash", "apply_patch")
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_name: Option<String>,
+        /// Command being executed (for bash)
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
     },
 
     /// Tool call execution completed
@@ -105,6 +111,12 @@ pub enum Event {
         /// Brief summary of result (truncated if large)
         #[serde(skip_serializing_if = "Option::is_none")]
         result_summary: Option<String>,
+        /// Exit code (for bash commands)
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        /// Command output (truncated)
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
     },
 
     /// File was read

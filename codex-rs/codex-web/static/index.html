@@ -22,13 +22,15 @@
         }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-family: 'SF Mono', Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
             background: var(--bg);
             color: var(--fg);
             height: 100vh;
             display: flex;
             flex-direction: column;
             overflow: hidden;
+            font-size: 13px;
+            line-height: 1.4;
         }
 
         header {
@@ -185,6 +187,57 @@
             color: var(--fg);
         }
 
+        .event.tool_call_started {
+            border-left-color: #f59e0b;
+        }
+
+        .event.tool_call_completed.success {
+            border-left-color: var(--success);
+        }
+
+        .event.tool_call_completed.failed {
+            border-left-color: var(--danger);
+        }
+
+        .command-text {
+            font-family: 'SF Mono', Monaco, Consolas, monospace;
+            font-size: 12px;
+            background: #1a1a1a;
+            padding: 8px 10px;
+            border-radius: 4px;
+            margin-top: 6px;
+            overflow-x: auto;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .output-text {
+            font-family: 'SF Mono', Monaco, Consolas, monospace;
+            font-size: 11px;
+            background: #0d0d0d;
+            padding: 8px 10px;
+            border-radius: 4px;
+            margin-top: 6px;
+            max-height: 200px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-all;
+            color: #999;
+        }
+
+        .exit-code {
+            font-size: 11px;
+            margin-top: 4px;
+        }
+
+        .exit-code.success {
+            color: var(--success);
+        }
+
+        .exit-code.failed {
+            color: var(--danger);
+        }
+
         .response-message .cursor {
             display: inline-block;
             width: 2px;
@@ -320,10 +373,27 @@
                     pendingApprovals.set(event.call_id, el);
                     break;
                 case 'tool_call_started':
-                    content = `Executing...`;
+                    el.className += ' tool_call_started';
+                    if (event.command) {
+                        content = `<div>${event.tool_name || 'Command'}</div><div class="command-text">${escapeHtml(event.command)}</div>`;
+                    } else {
+                        content = `${event.tool_name || 'Tool'}: Executing...`;
+                    }
                     break;
                 case 'tool_call_completed':
-                    content = event.result_summary || (event.success ? 'Success' : 'Failed');
+                    el.className += event.success ? ' success' : ' failed';
+                    const statusText = event.success ? 'Completed' : 'Failed';
+                    let completedContent = `<div>${statusText}</div>`;
+                    if (event.exit_code !== undefined && event.exit_code !== null) {
+                        const exitClass = event.exit_code === 0 ? 'success' : 'failed';
+                        completedContent += `<div class="exit-code ${exitClass}">Exit code: ${event.exit_code}</div>`;
+                    }
+                    if (event.output) {
+                        completedContent += `<div class="output-text">${escapeHtml(event.output)}</div>`;
+                    } else if (event.result_summary) {
+                        completedContent += `<div class="output-text">${escapeHtml(event.result_summary)}</div>`;
+                    }
+                    content = completedContent;
                     break;
                 case 'file_read':
                 case 'file_write':
