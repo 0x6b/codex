@@ -195,13 +195,18 @@ async fn run_tunnel(
         );
     }
 
-    // 6. Display QR code (if requested)
+    // 6. Display QR codes (if requested)
     if show_qr {
+        // WireGuard config QR (for setting up tunnel)
         if let Err(e) = qr::print_qr_code(&client_config) {
-            log::warn!("Failed to print QR code: {}", e);
+            log::warn!("Failed to print WireGuard QR code: {}", e);
         }
-        eprintln!("Web URL: http://{}:{}", wg_ip, web_port);
-        eprintln!();
+
+        // Web URL QR (for opening in browser after tunnel is connected)
+        let web_url = format!("http://{}:{}", wg_ip, web_port);
+        if let Err(e) = qr::print_qr_code_with_header(&web_url, "Scan this QR code to open Web UI:") {
+            log::warn!("Failed to print Web URL QR code: {}", e);
+        }
     }
 
     log::info!("Tunnel ready, waiting for connections...");
