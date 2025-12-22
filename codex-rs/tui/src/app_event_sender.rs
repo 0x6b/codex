@@ -4,8 +4,8 @@ use crate::app_event::AppEvent;
 use crate::session_log;
 
 #[derive(Clone, Debug)]
-pub(crate) struct AppEventSender {
-    pub app_event_tx: UnboundedSender<AppEvent>,
+pub struct AppEventSender {
+    pub(crate) app_event_tx: UnboundedSender<AppEvent>,
 }
 
 impl AppEventSender {
@@ -15,7 +15,7 @@ impl AppEventSender {
 
     /// Send an event to the app event channel. If it fails, we swallow the
     /// error and log it.
-    pub(crate) fn send(&self, event: AppEvent) {
+    pub fn send(&self, event: AppEvent) {
         // Record inbound events for high-fidelity session replay.
         // Avoid double-logging Ops; those are logged at the point of submission.
         if !matches!(event, AppEvent::CodexOp(_)) {

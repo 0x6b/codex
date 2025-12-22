@@ -54,7 +54,7 @@ impl WebServer {
         let ws_state = Arc::new(WebSocketState::new());
         let app_state = Arc::new(AppState::new(session_id, workspace));
 
-        log::info!("Web server bound to {}", config.bind_addr);
+        log::info!("Web server bound to {bind_addr}", bind_addr = config.bind_addr);
 
         Ok(Self {
             config,
@@ -92,7 +92,53 @@ impl WebServer {
         let ws_state = Arc::new(WebSocketState::with_op_channel(op_tx));
         let app_state = Arc::new(AppState::new(session_id, workspace));
 
-        log::info!("Web server bound to {} (with Codex integration)", config.bind_addr);
+        log::info!(
+            "Web server bound to {bind_addr} (with Codex integration)",
+            bind_addr = config.bind_addr
+        );
+
+        Ok(Self {
+            config,
+            listener,
+            ws_state,
+            app_state,
+        })
+    }
+
+    /// Create and bind a new web server with a shared WebSocket state
+    ///
+    /// This variant allows the caller to provide their own WebSocketState,
+    /// enabling event broadcasting from outside the server.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - Server configuration
+    /// * `session_id` - Session identifier
+    /// * `workspace` - Workspace directory
+    /// * `ws_state` - Shared WebSocket state for event broadcasting
+    ///
+    /// # Errors
+    ///
+    /// Returns error if binding fails or address is invalid.
+    pub async fn bind_with_shared_state(
+        config: WebServerConfig,
+        session_id: String,
+        workspace: String,
+        ws_state: Arc<WebSocketState>,
+    ) -> Result<Self, WebServerError> {
+        // Validate bind address (security check)
+        validate_bind_address(&config)?;
+
+        let listener = TcpListener::bind(config.bind_addr)
+            .await
+            .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
+
+        let app_state = Arc::new(AppState::new(session_id, workspace));
+
+        log::info!(
+            "Web server bound to {bind_addr} (with shared state)",
+            bind_addr = config.bind_addr
+        );
 
         Ok(Self {
             config,
@@ -125,7 +171,10 @@ impl WebServer {
     pub async fn run(self) -> Result<(), WebServerError> {
         let app = create_router(self.ws_state, self.app_state);
 
-        log::info!("Starting web server on {}", self.config.bind_addr);
+        log::info!(
+            "Starting web server on {bind_addr}",
+            bind_addr = self.config.bind_addr
+        );
 
         axum::serve(self.listener, app)
             .await
@@ -160,10 +209,7 @@ fn validate_bind_address(config: &WebServerConfig) -> Result<(), WebServerError>
 
     // Warn if not a private address (unusual for WireGuard)
     if !is_private_ip(&ip) {
-        log::warn!(
-            "Binding to non-private IP {}. Ensure this is intentional.",
-            ip
-        );
+        log::warn!("Binding to non-private IP {ip}. Ensure this is intentional.");
     }
 
     Ok(())
@@ -207,13 +253,13 @@ fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Rou
 
 /// Serve index.html
 async fn serve_index() -> impl IntoResponse {
-    eprintln!("[codex-web] HTTP GET /");
+    log::debug!("HTTP GET /");
     serve_file("index.html")
 }
 
 /// Serve static files
 async fn serve_static(axum::extract::Path(path): axum::extract::Path<String>) -> impl IntoResponse {
-    eprintln!("[codex-web] HTTP GET /{}", path);
+    log::debug!("HTTP GET /{path}");
     serve_file(&path)
 }
 
@@ -223,12 +269,7 @@ fn serve_file(path: &str) -> Response<Body> {
         Some(file) => {
             let contents = file.contents();
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            eprintln!(
-                "[codex-web] Serving {} ({} bytes, {})",
-                path,
-                contents.len(),
-                mime
-            );
+            log::debug!("Serving {path} ({} bytes, {mime})", contents.len());
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.as_ref())
@@ -236,15 +277,14 @@ fn serve_file(path: &str) -> Response<Body> {
                 .unwrap_or_else(|_| not_found())
         }
         None => {
-            eprintln!("[codex-web] File not found: {}", path);
+            log::debug!("File not found: {path}");
             not_found()
         }
     }
 }
 
 fn not_found() -> Response<Body> {
-    Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .body(Body::from("Not Found"))
-        .expect("failed to build response")
+    let mut response = Response::new(Body::from("Not Found"));
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
 }

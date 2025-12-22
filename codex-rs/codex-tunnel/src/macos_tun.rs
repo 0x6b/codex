@@ -67,11 +67,6 @@ impl MacOsTunDevice {
             .tun_name()
             .map_err(|e| io::Error::other(e.to_string()))
     }
-
-    /// Get the underlying device for MTU queries, etc.
-    pub fn inner(&self) -> &tun::AsyncDevice {
-        &self.inner
-    }
 }
 
 impl IpSend for MacOsTunDevice {

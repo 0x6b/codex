@@ -85,6 +85,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 use tracing::debug;
 
+use codex_web::{WebServer, WebServerConfig, WebSocketState, map_event_msg};
+
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::ApprovalRequest;
@@ -371,6 +373,10 @@ pub(crate) struct ChatWidget {
     external_editor_state: ExternalEditorState,
     // Last locally submitted message (for deduplication when syncing)
     last_local_submission: Option<String>,
+    // Web server state for /serve command (None if not serving)
+    web_server_state: Option<Arc<WebSocketState>>,
+    // Sequence counter for web events
+    web_event_seq: u64,
 }
 
 struct UserMessage {
@@ -1486,6 +1492,8 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
+            web_server_state: None,
+            web_event_seq: 0,
         };
 
         widget.prefetch_rate_limits();
@@ -1574,6 +1582,8 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
+            web_server_state: None,
+            web_event_seq: 0,
         };
 
         widget.prefetch_rate_limits();
@@ -1796,6 +1806,9 @@ impl ChatWidget {
             SlashCommand::Mcp => {
                 self.add_mcp_output();
             }
+            SlashCommand::Serve => {
+                self.show_serve_mode_picker();
+            }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {
                     self.add_info_message(
@@ -2005,6 +2018,19 @@ impl ChatWidget {
 
     pub(crate) fn handle_codex_event(&mut self, event: Event) {
         let Event { id, msg } = event;
+
+        // Broadcast event to web clients if web server is running
+        if let Some(ref ws_state) = self.web_server_state {
+            let session_id = self.conversation_id
+                .as_ref()
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+
+            if let Some(envelope) = map_event_msg(&msg, &session_id, &mut self.web_event_seq) {
+                ws_state.broadcast(envelope);
+            }
+        }
+
         self.dispatch_event_msg(Some(id), msg, false);
     }
 
@@ -3289,6 +3315,121 @@ impl ChatWidget {
             self.add_to_history(history_cell::empty_mcp_output());
         } else {
             self.submit_op(Op::ListMcpTools);
+        }
+    }
+
+    /// Show the serve mode picker (local vs tunnel)
+    fn show_serve_mode_picker(&mut self) {
+        if self.web_server_state.is_some() {
+            self.add_info_message(
+                "Web server is already running.".to_string(),
+                None,
+            );
+            return;
+        }
+
+        // Show selection popup for local vs tunnel mode
+        let items = vec![
+            SelectionItem {
+                name: "Local (localhost:8080)".to_string(),
+                description: Some("For testing on this machine".to_string()),
+                actions: vec![Box::new(|tx: &AppEventSender| {
+                    tx.send(AppEvent::StartLocalWebServer);
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            },
+            SelectionItem {
+                name: "Tunnel (WireGuard for remote access)".to_string(),
+                description: Some("Access from phone/tablet over VPN".to_string()),
+                actions: vec![Box::new(|tx: &AppEventSender| {
+                    tx.send(AppEvent::StartTunnel { web_port: 8080 });
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            },
+        ];
+
+        self.bottom_pane.show_selection_view(SelectionViewParams {
+            title: Some("Serve Mode".to_string()),
+            items,
+            footer_hint: Some(standard_popup_hint_line()),
+            ..Default::default()
+        });
+    }
+
+    /// Start the web server in local mode (localhost)
+    pub(crate) fn start_web_server_local(&mut self) {
+        self.start_web_server_with_addr("127.0.0.1:8080", true);
+    }
+
+    /// Called when tunnel started successfully
+    pub(crate) fn on_tunnel_started(&mut self, wg_ip: String, web_url: String) {
+        let addr = format!("{}:8080", wg_ip);
+        self.start_web_server_with_addr(&addr, false);
+        self.add_info_message(
+            format!("Tunnel ready! Web UI: {web_url}"),
+            None,
+        );
+    }
+
+    /// Called when tunnel failed to start
+    pub(crate) fn on_tunnel_failed(&mut self, error: String) {
+        self.add_error_message(format!("Failed to start tunnel: {error}"));
+    }
+
+    /// Start the web server with a specific address
+    fn start_web_server_with_addr(&mut self, addr: &str, is_local: bool) {
+        if self.web_server_state.is_some() {
+            self.add_info_message(
+                "Web server is already running.".to_string(),
+                None,
+            );
+            return;
+        }
+
+        // Get session info
+        let session_id = self.conversation_id
+            .as_ref()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        let workspace = self.config.cwd.display().to_string();
+
+        // Create a shared WebSocketState with the op channel
+        let ws_state = Arc::new(WebSocketState::with_op_channel(self.codex_op_tx.clone()));
+        self.web_server_state = Some(Arc::clone(&ws_state));
+
+        let addr: std::net::SocketAddr = addr.parse().unwrap_or_else(|_| "127.0.0.1:8080".parse().unwrap());
+        let addr_clone = addr;
+
+        // Spawn the web server in the background with the shared state
+        tokio::spawn(async move {
+            let config = if is_local {
+                WebServerConfig::new_local(addr)
+            } else {
+                WebServerConfig::new(addr)
+            };
+
+            match WebServer::bind_with_shared_state(config, session_id, workspace, ws_state).await {
+                Ok(server) => {
+                    let local_addr = server.local_addr().unwrap_or(addr_clone);
+                    eprintln!("[codex-tui] Web server started at http://{local_addr}");
+
+                    if let Err(e) = server.run().await {
+                        eprintln!("[codex-tui] Web server error: {e}");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[codex-tui] Failed to start web server: {e}");
+                }
+            }
+        });
+
+        if is_local {
+            self.add_info_message(
+                format!("Web server starting at http://{addr}"),
+                None,
+            );
         }
     }
 

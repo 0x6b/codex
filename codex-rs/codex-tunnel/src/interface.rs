@@ -229,6 +229,7 @@ pub enum InterfaceError {
     #[error("command failed: {0}")]
     CommandFailed(String),
 
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[error("platform not supported")]
     UnsupportedPlatform,
 }

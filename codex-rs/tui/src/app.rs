@@ -323,6 +323,128 @@ pub(crate) struct App {
     skip_world_writable_scan_once: bool,
 }
 
+/// Tunnel configuration received from codex-tunnel
+#[derive(Debug, serde::Deserialize)]
+#[allow(dead_code)]
+pub struct TunnelConfig {
+    /// WireGuard interface IP
+    pub wg_ip: String,
+    /// WireGuard listen port
+    pub listen_port: u16,
+    /// Server's public key (base64)
+    pub server_pubkey: String,
+    /// Ready-to-use WireGuard client config
+    pub client_config: String,
+    /// Web UI URL
+    pub web_url: String,
+}
+
+/// Spawn the codex-tunnel helper with terminal suspension for sudo prompt.
+///
+/// This temporarily restores the terminal to allow the user to enter their
+/// sudo password, then resumes the TUI after the tunnel is started.
+async fn spawn_tunnel_with_suspend(
+    _tui: &mut tui::Tui,
+    web_port: u16,
+) -> Result<TunnelConfig> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    // Find the codex-tunnel binary
+    let tunnel_path = find_tunnel_binary()?;
+
+    // Temporarily restore terminal for sudo password prompt
+    eprintln!("\n[Suspending TUI for tunnel setup...]\n");
+    tui::restore()?;
+
+    // Spawn sudo codex-tunnel
+    let args = vec![
+        tunnel_path.to_string_lossy().to_string(),
+        "up".to_string(),
+        "--json".to_string(),
+        "--qr".to_string(),
+        "--web-port".to_string(),
+        web_port.to_string(),
+    ];
+
+    let mut child = Command::new("sudo")
+        .args(&args)
+        .stdin(Stdio::inherit()) // For sudo password prompt
+        .stdout(Stdio::piped()) // To read JSON config
+        .stderr(Stdio::inherit()) // Pass tunnel logs through
+        .spawn()
+        .map_err(|e| color_eyre::eyre::eyre!("Failed to spawn sudo: {}", e))?;
+
+    // Read JSON config from stdout (single line)
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| color_eyre::eyre::eyre!("Failed to capture tunnel stdout"))?;
+
+    let mut reader = BufReader::new(stdout);
+    let mut json_line = String::new();
+    reader
+        .read_line(&mut json_line)
+        .map_err(|e| color_eyre::eyre::eyre!("Failed to read tunnel config: {}", e))?;
+
+    // Re-enable terminal modes before checking result
+    tui::set_modes()?;
+
+    if json_line.is_empty() {
+        // Check if process exited
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                return Err(color_eyre::eyre::eyre!(
+                    "codex-tunnel exited with status: {}",
+                    status
+                ));
+            }
+        }
+        return Err(color_eyre::eyre::eyre!(
+            "No configuration received from codex-tunnel"
+        ));
+    }
+
+    let config: TunnelConfig = serde_json::from_str(&json_line)
+        .map_err(|e| color_eyre::eyre::eyre!("Failed to parse tunnel config: {}\nJSON: {}", e, json_line))?;
+
+    eprintln!("\n[Resuming TUI...]\n");
+
+    Ok(config)
+}
+
+/// Find the codex-tunnel binary
+fn find_tunnel_binary() -> Result<PathBuf> {
+    // Try same directory as current executable
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(dir) = current_exe.parent() {
+            let tunnel_path = dir.join("codex-tunnel");
+            if tunnel_path.exists() {
+                return Ok(tunnel_path);
+            }
+        }
+    }
+
+    // Try which to find in PATH
+    if let Ok(path) = which::which("codex-tunnel") {
+        return Ok(path);
+    }
+
+    // Try common cargo target directories (for development)
+    for profile in ["debug", "release"] {
+        let cargo_path = Path::new("target").join(profile).join("codex-tunnel");
+        if cargo_path.exists() {
+            return Ok(std::fs::canonicalize(cargo_path)?);
+        }
+    }
+
+    Err(color_eyre::eyre::eyre!(
+        "Could not find codex-tunnel binary.\n\
+         Make sure it's installed or in the same directory as codex.\n\
+         You can build it with: cargo build -p codex-tunnel"
+    ))
+}
+
 impl App {
     async fn shutdown_current_conversation(&mut self) {
         if let Some(conversation_id) = self.chat_widget.conversation_id() {
@@ -1132,6 +1254,31 @@ impl App {
                     ));
                 }
             },
+            AppEvent::StartLocalWebServer => {
+                self.chat_widget.start_web_server_local();
+            }
+            AppEvent::StartTunnel { web_port } => {
+                // Spawn tunnel with terminal suspension for sudo prompt
+                match spawn_tunnel_with_suspend(tui, web_port).await {
+                    Ok(config) => {
+                        self.app_event_tx.send(AppEvent::TunnelStarted {
+                            wg_ip: config.wg_ip,
+                            web_url: config.web_url,
+                        });
+                    }
+                    Err(e) => {
+                        self.app_event_tx.send(AppEvent::TunnelFailed {
+                            error: e.to_string(),
+                        });
+                    }
+                }
+            }
+            AppEvent::TunnelStarted { wg_ip, web_url } => {
+                self.chat_widget.on_tunnel_started(wg_ip, web_url);
+            }
+            AppEvent::TunnelFailed { error } => {
+                self.chat_widget.on_tunnel_failed(error);
+            }
         }
         Ok(true)
     }

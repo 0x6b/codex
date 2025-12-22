@@ -106,3 +106,36 @@ pub(crate) fn spawn_agent_from_existing(
 
     codex_op_tx
 }
+
+/// Spawn only the op forwarding loop for an existing conversation.
+/// Does NOT consume events - caller is responsible for event distribution.
+/// This is useful when events need to be fanned out to multiple consumers
+/// (e.g., TUI + web server in serve mode).
+///
+/// Sends the provided `SessionConfiguredEvent` immediately to the TUI.
+pub fn spawn_agent_ops_only(
+    conversation: std::sync::Arc<CodexConversation>,
+    session_configured: codex_core::protocol::SessionConfiguredEvent,
+    app_event_tx: AppEventSender,
+) -> UnboundedSender<Op> {
+    let (codex_op_tx, mut codex_op_rx) = unbounded_channel::<Op>();
+
+    // Forward the captured `SessionConfigured` event so it can be rendered in the UI.
+    let ev = codex_core::protocol::Event {
+        id: "".to_string(),
+        msg: codex_core::protocol::EventMsg::SessionConfigured(session_configured.clone()),
+    };
+    app_event_tx.send(AppEvent::CodexEvent(ev));
+
+    // Only spawn op forwarding - no event consumption
+    tokio::spawn(async move {
+        while let Some(op) = codex_op_rx.recv().await {
+            let id = conversation.submit(op).await;
+            if let Err(e) = id {
+                tracing::error!("failed to submit op: {e}");
+            }
+        }
+    });
+
+    codex_op_tx
+}

@@ -61,7 +61,7 @@ pub async fn post_input(
     State(_state): State<Arc<AppState>>,
     Json(req): Json<InputRequest>,
 ) -> impl IntoResponse {
-    eprintln!("[codex-web] API: Received input: {}", req.content);
+    log::debug!("API: Received input: {}", req.content);
 
     // TODO: Route to Codex input handler
     // For now, just acknowledge receipt
@@ -80,13 +80,14 @@ pub async fn post_approval(
     State(_state): State<Arc<AppState>>,
     Json(req): Json<ApprovalRequest>,
 ) -> impl IntoResponse {
-    eprintln!(
-        "[codex-web] API: Received {} for tool call {}",
-        if req.decision == ApprovalDecision::Approve {
-            "approval"
-        } else {
-            "rejection"
-        },
+    let decision = if req.decision == ApprovalDecision::Approve {
+        "approval"
+    } else {
+        "rejection"
+    };
+    let reason = req.reason.as_deref();
+    log::debug!(
+        "API: Received {decision} for tool call {} (reason: {reason:?})",
         req.tool_call_id
     );
 
@@ -160,7 +161,10 @@ impl EventLog {
 
     /// Add an event to the log
     pub fn push(&self, event: ServerEvent) {
-        let mut events = self.events.write().expect("lock poisoned");
+        let mut events = self.events.write().unwrap_or_else(|err| {
+            log::warn!("Event log lock poisoned: {err:?}");
+            err.into_inner()
+        });
         if events.len() >= self.capacity {
             events.remove(0);
         }
@@ -169,7 +173,10 @@ impl EventLog {
 
     /// Get all events since a given sequence number
     pub fn get_since(&self, since_seq: u64) -> Vec<ServerEvent> {
-        let events = self.events.read().expect("lock poisoned");
+        let events = self.events.read().unwrap_or_else(|err| {
+            log::warn!("Event log lock poisoned: {err:?}");
+            err.into_inner()
+        });
         events
             .iter()
             .filter(|e| e.seq > since_seq)

@@ -74,7 +74,7 @@ impl WebSocketState {
 
     /// Broadcast an event to all connected clients
     pub fn broadcast(&self, event: ServerEvent) {
-        eprintln!("[codex-web] Broadcasting event: {:?}", event.payload);
+        log::debug!("Broadcasting event: {:?}", &event.payload);
         // Ignore send errors (no receivers)
         let _ = self.event_tx.send(event);
     }
@@ -93,7 +93,7 @@ impl WebSocketState {
     /// Send an operation to Codex
     pub fn send_op(&self, op: Op) -> Result<(), String> {
         if let Some(ref tx) = self.op_tx {
-            tx.send(op).map_err(|e| format!("Failed to send op: {}", e))
+            tx.send(op).map_err(|e| format!("Failed to send op: {e}"))
         } else {
             Err("No Codex session connected".to_string())
         }
@@ -111,13 +111,13 @@ pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<Arc<WebSocketState>>,
 ) -> impl IntoResponse {
-    eprintln!("[codex-web] WebSocket upgrade request");
+    log::debug!("WebSocket upgrade request");
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 /// Handle a WebSocket connection
 async fn handle_socket(socket: WebSocket, state: Arc<WebSocketState>) {
-    eprintln!("[codex-web] WebSocket connection established");
+    log::info!("WebSocket connection established");
     let (mut sender, mut receiver) = socket.split();
     let mut event_rx = state.subscribe();
 
@@ -127,7 +127,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<WebSocketState>) {
             let json = match serde_json::to_string(&event) {
                 Ok(j) => j,
                 Err(e) => {
-                    eprintln!("[codex-web] Failed to serialize event: {}", e);
+                    log::error!("Failed to serialize event: {e}");
                     continue;
                 }
             };
@@ -145,11 +145,11 @@ async fn handle_socket(socket: WebSocket, state: Arc<WebSocketState>) {
             match msg {
                 Message::Text(text) => {
                     if let Err(e) = handle_client_message(&text, &state_for_recv).await {
-                        eprintln!("[codex-web] Failed to handle client message: {}", e);
+                        log::error!("Failed to handle client message: {e}");
                     }
                 }
                 Message::Binary(_) => {
-                    eprintln!("[codex-web] Received binary message, ignoring");
+                    log::debug!("Received binary message, ignoring");
                 }
                 Message::Ping(_) | Message::Pong(_) => {
                     // Handled automatically by axum
@@ -167,7 +167,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<WebSocketState>) {
         _ = recv_task => {}
     }
 
-    eprintln!("[codex-web] WebSocket connection closed");
+    log::info!("WebSocket connection closed");
 }
 
 /// Handle a client message
@@ -176,18 +176,18 @@ async fn handle_client_message(
     state: &Arc<WebSocketState>,
 ) -> Result<ClientMessageResponse, String> {
     let msg: ClientMessage =
-        serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {}", e))?;
+        serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {e}"))?;
 
     match msg {
         ClientMessage::Input { content } => {
-            eprintln!("[codex-web] Received input from client: {}", content);
+            log::debug!("Received input from client: {content}");
 
             let op = Op::UserInput {
                 items: vec![UserInput::Text { text: content }],
             };
 
             if let Err(e) = state.send_op(op) {
-                eprintln!("[codex-web] Failed to send input: {}", e);
+                log::error!("Failed to send input: {e}");
                 return Err(e);
             }
 
@@ -195,7 +195,7 @@ async fn handle_client_message(
         }
 
         ClientMessage::Approve { tool_call_id } => {
-            eprintln!("[codex-web] Received approval for tool call: {}", tool_call_id);
+            log::debug!("Received approval for tool call: {tool_call_id}");
 
             // Look up the pending approval to determine the type
             let pending = state.pending_approvals.read().await.get(&tool_call_id).cloned();
@@ -213,14 +213,14 @@ async fn handle_client_message(
                 };
 
                 if let Err(e) = state.send_op(op) {
-                    eprintln!("[codex-web] Failed to send approval: {}", e);
+                    log::error!("Failed to send approval: {e}");
                     return Err(e);
                 }
 
                 // Remove from pending
                 state.pending_approvals.write().await.remove(&tool_call_id);
             } else {
-                eprintln!("[codex-web] No pending approval found for: {}", tool_call_id);
+                log::warn!("No pending approval found for: {tool_call_id}");
             }
 
             Ok(ClientMessageResponse::Accepted { id: None })
@@ -230,10 +230,7 @@ async fn handle_client_message(
             tool_call_id,
             reason,
         } => {
-            eprintln!(
-                "[codex-web] Received rejection for tool call: {} (reason: {:?})",
-                tool_call_id, reason
-            );
+            log::debug!("Received rejection for tool call: {tool_call_id} (reason: {reason:?})");
 
             // Look up the pending approval to determine the type
             let pending = state.pending_approvals.read().await.get(&tool_call_id).cloned();
@@ -251,14 +248,14 @@ async fn handle_client_message(
                 };
 
                 if let Err(e) = state.send_op(op) {
-                    eprintln!("[codex-web] Failed to send rejection: {}", e);
+                    log::error!("Failed to send rejection: {e}");
                     return Err(e);
                 }
 
                 // Remove from pending
                 state.pending_approvals.write().await.remove(&tool_call_id);
             } else {
-                eprintln!("[codex-web] No pending approval found for: {}", tool_call_id);
+                log::warn!("No pending approval found for: {tool_call_id}");
             }
 
             Ok(ClientMessageResponse::Accepted { id: None })

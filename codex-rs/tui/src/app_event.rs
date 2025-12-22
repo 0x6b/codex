@@ -17,7 +17,7 @@ use codex_protocol::openai_models::ReasoningEffort;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
-pub(crate) enum AppEvent {
+pub enum AppEvent {
     CodexEvent(Event),
 
     /// Start a new session.
@@ -184,6 +184,31 @@ pub(crate) enum AppEvent {
 
     /// Launch the external editor after a normal draw has completed.
     LaunchExternalEditor,
+
+    /// Start the web server in local mode (localhost)
+    StartLocalWebServer,
+
+    /// Request to start a WireGuard tunnel for /serve command.
+    /// This will temporarily suspend the TUI for sudo password prompt.
+    StartTunnel {
+        /// Web server port to include in tunnel config
+        web_port: u16,
+    },
+
+    /// Tunnel started successfully with configuration.
+    TunnelStarted {
+        /// WireGuard interface IP
+        wg_ip: String,
+        /// Web UI URL
+        web_url: String,
+    },
+
+    /// Tunnel failed to start.
+    TunnelFailed {
+        /// Error message
+        error: String,
+    },
+>>>>>>> Conflict 1 of 1 ends
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

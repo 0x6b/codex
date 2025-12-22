@@ -37,6 +37,7 @@ codex-common = { workspace = true, features = [
 ] }
 codex-core = { workspace = true }
 codex-feedback = { workspace = true }
+codex-web = { workspace = true }
 codex-file-search = { workspace = true }
 codex-login = { workspace = true }
 codex-protocol = { workspace = true }
@@ -94,6 +95,7 @@ url = { workspace = true }
 
 codex-windows-sandbox = { workspace = true }
 tokio-util = { workspace = true, features = ["time"] }
+which = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

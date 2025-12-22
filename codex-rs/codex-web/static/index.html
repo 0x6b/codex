@@ -390,6 +390,7 @@
         let currentResponseText = '';
         let currentThinkingEl = null;
         let currentThinkingText = '';
+        let lastSubmittedContent = null; // Track for deduplication
 
         function setActivity(state, text) {
             activityEl.className = state;
@@ -506,6 +507,11 @@
 
             // Handle user input from other sources (e.g., TUI)
             if (event.type === 'user_input_submitted') {
+                // Skip if this is our own message echoed back (deduplication)
+                if (lastSubmittedContent && event.content.trim() === lastSubmittedContent.trim()) {
+                    lastSubmittedContent = null; // Clear after matching
+                    return;
+                }
                 const el = document.createElement('div');
                 el.className = 'event user-input remote';
                 el.innerHTML = `
@@ -608,6 +614,9 @@
         function sendInput() {
             const content = inputEl.value.trim();
             if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+            // Track for deduplication when echoed back
+            lastSubmittedContent = content;
 
             // Display user's message
             const el = document.createElement('div');
