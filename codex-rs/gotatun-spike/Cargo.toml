@@ -1,0 +1,15 @@
+[package]
+name = "gotatun-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# This is a temporary spike crate to validate gotatun API.
+# It will be removed after validation.
+
+[dependencies]
+# Pin to specific revision for reproducibility
+gotatun = { git = "https://github.com/mullvad/gotatun", rev = "67532654eeb89253de732001438d1c2554b2ac04", features = ["device", "tun"] }
+tokio = { version = "1", features = ["full"] }
+# Must use rand 0.8 to match x25519-dalek's rand_core 0.6 requirement
+rand = "0.8"
