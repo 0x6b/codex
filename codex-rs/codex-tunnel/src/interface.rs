@@ -17,12 +17,12 @@
 pub fn configure_interface_by_name(device_name: &str, address: &str) -> Result<(), InterfaceError> {
     #[cfg(target_os = "macos")]
     {
-        return configure_macos(device_name, address);
+        configure_macos(device_name, address)
     }
 
     #[cfg(target_os = "linux")]
     {
-        return configure_linux(device_name, address);
+        configure_linux(device_name, address)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -54,8 +54,7 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     let client_ip = "10.100.0.2";
 
     eprintln!(
-        "Configuring interface: ifconfig {} inet {} {} netmask {} up",
-        device_name, ip, client_ip, netmask
+        "Configuring interface: ifconfig {device_name} inet {ip} {client_ip} netmask {netmask} up"
     );
 
     // Configure interface with proper netmask
@@ -63,12 +62,11 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     let status = Command::new("/sbin/ifconfig")
         .args([device_name, "inet", ip, client_ip, "netmask", &netmask, "up"])
         .status()
-        .map_err(|e| InterfaceError::CommandFailed(format!("ifconfig: {}", e)))?;
+        .map_err(|e| InterfaceError::CommandFailed(format!("ifconfig: {e}")))?;
 
     if !status.success() {
         return Err(InterfaceError::CommandFailed(format!(
-            "ifconfig exited with status: {}",
-            status
+            "ifconfig exited with status: {status}"
         )));
     }
 
@@ -77,8 +75,7 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     let network = calculate_network(ip, cidr)?;
 
     eprintln!(
-        "Adding route: route -n add -net {}/{} -interface {}",
-        network, cidr, device_name
+        "Adding route: route -n add -net {network}/{cidr} -interface {device_name}"
     );
 
     // macOS route syntax: route -n add -net <network>/<cidr> -interface <dev>
@@ -87,24 +84,23 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
             "-n",
             "add",
             "-net",
-            &format!("{}/{}", network, cidr),
+            &format!("{network}/{cidr}"),
             "-interface",
             device_name,
         ])
         .output()
-        .map_err(|e| InterfaceError::CommandFailed(format!("route add: {}", e)))?;
+        .map_err(|e| InterfaceError::CommandFailed(format!("route add: {e}")))?;
 
     if !output.status.success() {
+        let status = output.status;
+        let stderr = String::from_utf8_lossy(&output.stderr);
         eprintln!(
-            "Route command failed (status {}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
+            "Route command failed (status {status}): {stderr}"
         );
 
         // Try alternative syntax without CIDR
         eprintln!(
-            "Trying alternative: route -n add -net {} -netmask {} -interface {}",
-            network, netmask, device_name
+            "Trying alternative: route -n add -net {network} -netmask {netmask} -interface {device_name}"
         );
 
         let output2 = Command::new("/sbin/route")
@@ -122,9 +118,9 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
 
         if let Ok(o) = output2 {
             if !o.status.success() {
+                let stderr = String::from_utf8_lossy(&o.stderr);
                 eprintln!(
-                    "Alternative route also failed: {}",
-                    String::from_utf8_lossy(&o.stderr)
+                    "Alternative route also failed: {stderr}"
                 );
             } else {
                 eprintln!("Alternative route succeeded");
@@ -144,12 +140,12 @@ fn cidr_to_netmask(cidr: u8) -> String {
     } else {
         !0u32 << (32 - cidr)
     };
+    let octet1 = (mask >> 24) & 0xFF;
+    let octet2 = (mask >> 16) & 0xFF;
+    let octet3 = (mask >> 8) & 0xFF;
+    let octet4 = mask & 0xFF;
     format!(
-        "{}.{}.{}.{}",
-        (mask >> 24) & 0xFF,
-        (mask >> 16) & 0xFF,
-        (mask >> 8) & 0xFF,
-        mask & 0xFF
+        "{octet1}.{octet2}.{octet3}.{octet4}"
     )
 }
 
@@ -176,13 +172,13 @@ fn calculate_network(ip: &str, cidr: u8) -> Result<String, InterfaceError> {
         !0u32 << (32 - cidr)
     };
     let network = ip_u32 & mask;
+    let octet1 = (network >> 24) & 0xFF;
+    let octet2 = (network >> 16) & 0xFF;
+    let octet3 = (network >> 8) & 0xFF;
+    let octet4 = network & 0xFF;
 
     Ok(format!(
-        "{}.{}.{}.{}",
-        (network >> 24) & 0xFF,
-        (network >> 16) & 0xFF,
-        (network >> 8) & 0xFF,
-        network & 0xFF
+        "{octet1}.{octet2}.{octet3}.{octet4}"
     ))
 }
 
@@ -201,12 +197,11 @@ fn configure_linux(device_name: &str, address: &str) -> Result<(), InterfaceErro
     let status = Command::new(ip_path)
         .args(["addr", "add", address, "dev", device_name])
         .status()
-        .map_err(|e| InterfaceError::CommandFailed(format!("ip addr add: {}", e)))?;
+        .map_err(|e| InterfaceError::CommandFailed(format!("ip addr add: {e}")))?;
 
     if !status.success() {
         return Err(InterfaceError::CommandFailed(format!(
-            "ip addr add exited with status: {}",
-            status
+            "ip addr add exited with status: {status}"
         )));
     }
 
@@ -214,12 +209,11 @@ fn configure_linux(device_name: &str, address: &str) -> Result<(), InterfaceErro
     let status = Command::new(ip_path)
         .args(["link", "set", device_name, "up"])
         .status()
-        .map_err(|e| InterfaceError::CommandFailed(format!("ip link set up: {}", e)))?;
+        .map_err(|e| InterfaceError::CommandFailed(format!("ip link set up: {e}")))?;
 
     if !status.success() {
         return Err(InterfaceError::CommandFailed(format!(
-            "ip link set up exited with status: {}",
-            status
+            "ip link set up exited with status: {status}"
         )));
     }
 

@@ -31,19 +31,19 @@ fn detect_lan_ip_unix() -> Option<String> {
             }
 
             // Get the address
-            if let Some(addr) = ifaddr.address {
-                if let Some(sockaddr) = addr.as_sockaddr_in() {
-                    let ip = IpAddr::V4(sockaddr.ip());
+            if let Some(addr) = ifaddr.address
+                && let Some(sockaddr) = addr.as_sockaddr_in()
+            {
+                let ip = IpAddr::V4(sockaddr.ip());
 
-                    // Skip loopback and link-local
-                    if ip.is_loopback() || is_link_local(&ip) {
-                        continue;
-                    }
+                // Skip loopback and link-local
+                if ip.is_loopback() || is_link_local(&ip) {
+                    continue;
+                }
 
-                    // Prefer private addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
-                    if is_private(&ip) {
-                        return Some(ip.to_string());
-                    }
+                // Prefer private addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
+                if is_private(&ip) {
+                    return Some(ip.to_string());
                 }
             }
         }

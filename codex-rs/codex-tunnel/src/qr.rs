@@ -16,7 +16,7 @@ pub fn print_qr_code_with_header(data: &str, header: &str) -> Result<(), QrError
 
     // Print to stderr (stdout is reserved for JSON)
     eprintln!();
-    eprintln!("{}", header);
+    eprintln!("{header}");
     eprintln!();
 
     render_qr(&colors, width);
@@ -73,7 +73,7 @@ fn render_qr(colors: &[qrcode::Color], width: usize) {
                 (qrcode::Color::Dark, qrcode::Color::Light) => '\u{2584}', // Top dark, bottom light -> lower half
                 (qrcode::Color::Light, qrcode::Color::Dark) => '\u{2580}', // Top light, bottom dark -> upper half
             };
-            eprint!("{}", ch);
+            eprint!("{ch}");
         }
 
         // Right quiet zone

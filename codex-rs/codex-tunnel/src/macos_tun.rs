@@ -46,11 +46,11 @@ impl MacOsTunDevice {
                 let Some(dev) = inner_weak.upgrade() else {
                     break;
                 };
-                if let Ok(new_mtu) = dev.mtu() {
-                    if new_mtu != current_mtu {
-                        current_mtu = new_mtu;
-                        let _ = tx.send(current_mtu);
-                    }
+                if let Ok(new_mtu) = dev.mtu()
+                    && new_mtu != current_mtu
+                {
+                    current_mtu = new_mtu;
+                    let _ = tx.send(current_mtu);
                 }
             }
         });
@@ -90,7 +90,7 @@ impl IpSend for MacOsTunDevice {
             v => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("Unknown IP version: {}", v),
+                    format!("Unknown IP version: {v}"),
                 ))
             }
         };
@@ -123,7 +123,7 @@ impl IpRecv for MacOsTunDevice {
         if n < AF_HEADER_LEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("Packet too short: {} bytes", n),
+                format!("Packet too short: {n} bytes"),
             ));
         }
 
