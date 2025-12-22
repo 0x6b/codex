@@ -29,7 +29,6 @@ use serde::Serialize;
 mod config;
 mod interface;
 mod network;
-mod tun;
 mod wireguard;
 
 use config::generate_client_config;

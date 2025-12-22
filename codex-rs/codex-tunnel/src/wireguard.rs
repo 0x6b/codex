@@ -3,7 +3,6 @@
 //! Initialize WireGuard tunnel on TUN device with ephemeral keypairs.
 
 use std::net::IpAddr;
-use std::sync::Arc;
 
 use gotatun::device::api::{ApiClient, ApiServer};
 use gotatun::device::peer::AllowedIP;
@@ -11,7 +10,6 @@ use gotatun::device::{DefaultDeviceTransports, DeviceConfig, DeviceHandle};
 use gotatun::tun::tun_async_device::TunDevice;
 use gotatun::udp::socket::UdpSocketFactory;
 use gotatun::x25519::{PublicKey, StaticSecret};
-use ip_network::IpNetwork;
 use tun::AbstractDevice;
 
 /// WireGuard tunnel configuration (keypairs and port)
@@ -74,7 +72,8 @@ pub struct WireGuardTunnel {
     /// Device handle (keeps the tunnel running)
     _device: DeviceHandle<DefaultDeviceTransports>,
 
-    /// API client for configuration
+    /// API client for runtime configuration (currently unused but kept for future use)
+    #[allow(dead_code)]
     api: ApiClient,
 
     /// TUN device name
