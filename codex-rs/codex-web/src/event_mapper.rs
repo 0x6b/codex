@@ -143,16 +143,26 @@ fn truncate_output(s: &str, max_len: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codex_protocol::protocol::{AgentMessageDeltaEvent, SessionConfiguredEvent};
+    use codex_protocol::protocol::{
+        AgentMessageDeltaEvent, AskForApproval, SandboxPolicy, SessionConfiguredEvent,
+    };
+    use codex_protocol::ConversationId;
     use std::path::PathBuf;
 
     #[test]
     fn test_session_configured_mapping() {
         let msg = EventMsg::SessionConfigured(SessionConfiguredEvent {
-            cwd: PathBuf::from("/home/user/project"),
+            session_id: ConversationId::new(),
             model: "test-model".to_string(),
-            instructions: None,
-            approval_mode_cli_arg: None,
+            model_provider_id: "test-provider".to_string(),
+            approval_policy: AskForApproval::Never,
+            sandbox_policy: SandboxPolicy::ReadOnly,
+            cwd: PathBuf::from("/home/user/project"),
+            reasoning_effort: None,
+            history_log_id: 0,
+            history_entry_count: 0,
+            initial_messages: None,
+            rollout_path: PathBuf::from("/tmp/rollout.json"),
         });
 
         let mut seq = 0;

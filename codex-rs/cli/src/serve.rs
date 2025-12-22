@@ -5,9 +5,16 @@
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 
-use codex_web::{WebServer, WebServerConfig};
+use codex_core::config::Config;
+use codex_core::protocol::{EventMsg, Op, SessionSource};
+use codex_core::{AuthManager, ConversationManager, NewConversation};
+use codex_web::{
+    map_event_msg, ApprovalType, Event, EventEnvelope, WebServer, WebServerConfig,
+};
 use serde::Deserialize;
+use tokio::sync::mpsc;
 
 use crate::ServeCommand;
 
@@ -175,6 +182,28 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     eprintln!("==============================");
     eprintln!();
 
+    // Load configuration
+    eprintln!("Loading configuration...");
+    let config = Config::load_with_cli_overrides_and_harness_overrides(
+        vec![],
+        codex_core::config::ConfigOverrides::default(),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("Failed to load config: {}", e))?;
+
+    // Create auth manager
+    let auth_manager = AuthManager::shared(
+        config.codex_home.clone(),
+        false,
+        config.cli_auth_credentials_store_mode,
+    );
+
+    // Create conversation manager
+    let conversation_manager = Arc::new(ConversationManager::new(
+        auth_manager,
+        SessionSource::Cli,
+    ));
+
     // Spawn tunnel
     let mut tunnel = TunnelHandle::spawn(&cmd)?;
 
@@ -191,17 +220,100 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     // Generate session ID
     let session_id = uuid::Uuid::new_v4().to_string();
 
-    // Start web server
+    // Create Op channel for web -> codex communication
+    let (op_tx, mut op_rx) = mpsc::unbounded_channel::<Op>();
+
+    // Start web server with Codex integration
     eprintln!("Starting web server on {}...", bind_addr);
     let web_config = WebServerConfig::new(bind_addr);
-    let web_server = WebServer::bind(web_config, session_id.clone(), workspace.clone()).await?;
+    let web_server = WebServer::bind_with_codex(
+        web_config,
+        session_id.clone(),
+        workspace.clone(),
+        op_tx,
+    )
+    .await?;
+
+    // Get references for event forwarding
+    let ws_state = web_server.ws_state();
+    let app_state = web_server.app_state();
 
     eprintln!();
     eprintln!("Web UI: {}", tunnel.config.web_url);
     eprintln!();
     eprintln!("Scan the QR code above with the WireGuard app on your phone.");
+    eprintln!("Starting Codex session...");
+    eprintln!();
+
+    // Start Codex session
+    let NewConversation {
+        conversation_id: _,
+        conversation,
+        session_configured,
+    } = conversation_manager
+        .new_conversation(config)
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to start Codex session: {}", e))?;
+
+    eprintln!("Codex session started. Ready for input from web UI.");
     eprintln!("Press Ctrl+C to stop.");
     eprintln!();
+
+    // Broadcast initial SessionStarted event
+    let initial_event = Event::SessionStarted {
+        workspace: session_configured.cwd.display().to_string(),
+    };
+    let envelope = EventEnvelope::new(1, session_id.clone(), initial_event);
+    ws_state.broadcast(envelope.clone());
+    app_state.event_log.push(envelope);
+
+    // Clone references for tasks
+    let ws_state_for_events = ws_state.clone();
+    let app_state_for_events = app_state.clone();
+    let session_id_for_events = session_id.clone();
+    let conversation_for_events = conversation.clone();
+
+    // Spawn event forwarding task (Codex -> WebSocket)
+    let event_forward_handle = tokio::spawn(async move {
+        let mut seq = 1u64;
+
+        while let Ok(event) = conversation_for_events.next_event().await {
+            // Track pending approvals for approval routing
+            match &event.msg {
+                EventMsg::ExecApprovalRequest(e) => {
+                    ws_state_for_events
+                        .add_pending_approval(e.call_id.clone(), ApprovalType::Exec)
+                        .await;
+                }
+                EventMsg::ApplyPatchApprovalRequest(e) => {
+                    ws_state_for_events
+                        .add_pending_approval(e.call_id.clone(), ApprovalType::Patch)
+                        .await;
+                }
+                _ => {}
+            }
+
+            // Map internal event to web event and broadcast
+            if let Some(envelope) = map_event_msg(&event.msg, &session_id_for_events, &mut seq) {
+                ws_state_for_events.broadcast(envelope.clone());
+                app_state_for_events.event_log.push(envelope);
+            }
+        }
+
+        eprintln!("[codex-web] Event forwarding loop ended");
+    });
+
+    // Spawn Op forwarding task (WebSocket -> Codex)
+    let conversation_for_ops = conversation.clone();
+    let op_forward_handle = tokio::spawn(async move {
+        while let Some(op) = op_rx.recv().await {
+            eprintln!("[codex-web] Forwarding op to Codex: {:?}", op);
+            if let Err(e) = conversation_for_ops.submit(op).await {
+                eprintln!("[codex-web] Failed to submit op: {}", e);
+            }
+        }
+        eprintln!("[codex-web] Op forwarding loop ended");
+    });
 
     // Run web server in background
     let server_handle = tokio::spawn(async move {
@@ -216,8 +328,16 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     eprintln!();
     eprintln!("Shutting down...");
 
-    // Abort web server
+    // Signal Codex to shut down
+    let _ = conversation.submit(Op::Shutdown).await;
+
+    // Give a short timeout for graceful shutdown
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    // Abort tasks
     server_handle.abort();
+    event_forward_handle.abort();
+    op_forward_handle.abort();
 
     // Terminate tunnel
     tunnel.terminate()?;
