@@ -1,16 +1,20 @@
 //! Web server implementation
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
+use axum::routing::get;
 use axum::Router;
 use tokio::net::TcpListener;
 
+use crate::websocket::{ws_handler, WebSocketState};
 use crate::{WebServerConfig, WebServerError};
 
 /// Web server for Codex serve mode
 pub struct WebServer {
     config: WebServerConfig,
     listener: TcpListener,
+    ws_state: Arc<WebSocketState>,
 }
 
 impl WebServer {
@@ -31,9 +35,20 @@ impl WebServer {
             .await
             .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
 
+        let ws_state = Arc::new(WebSocketState::new());
+
         log::info!("Web server bound to {}", config.bind_addr);
 
-        Ok(Self { config, listener })
+        Ok(Self {
+            config,
+            listener,
+            ws_state,
+        })
+    }
+
+    /// Get the WebSocket state for broadcasting events
+    pub fn ws_state(&self) -> Arc<WebSocketState> {
+        Arc::clone(&self.ws_state)
     }
 
     /// Get the local address the server is bound to
@@ -47,7 +62,7 @@ impl WebServer {
     ///
     /// This method blocks until the server is shut down.
     pub async fn run(self) -> Result<(), WebServerError> {
-        let app = create_router();
+        let app = create_router(self.ws_state);
 
         log::info!("Starting web server on {}", self.config.bind_addr);
 
@@ -99,9 +114,8 @@ fn is_private_ip(ip: &std::net::IpAddr) -> bool {
 }
 
 /// Create the axum router with all routes
-fn create_router() -> Router {
+fn create_router(ws_state: Arc<WebSocketState>) -> Router {
     // TODO: Add routes in subsequent steps
-    // - GET /ws - WebSocket upgrade
     // - POST /api/input - Send input
     // - POST /api/approvals - Approve/reject tool calls
     // - GET /api/session - Session info
@@ -109,4 +123,6 @@ fn create_router() -> Router {
     // - GET / - Static web UI
 
     Router::new()
+        .route("/ws", get(ws_handler))
+        .with_state(ws_state)
 }

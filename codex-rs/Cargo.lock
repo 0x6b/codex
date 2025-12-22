@@ -2057,6 +2057,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "codex-protocol",
+ "futures",
  "log",
  "serde",
  "serde_json",

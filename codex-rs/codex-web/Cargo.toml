@@ -17,6 +17,7 @@ tower-http = { workspace = true, features = ["fs", "cors"] }
 # Async runtime
 tokio = { workspace = true, features = ["net", "sync"] }
 tokio-stream = { workspace = true }
+futures = { workspace = true }
 
 # Serialization
 serde = { workspace = true, features = ["derive"] }

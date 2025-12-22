@@ -14,9 +14,13 @@ use std::net::SocketAddr;
 
 use thiserror::Error;
 
+pub mod events;
 mod server;
+mod websocket;
 
+pub use events::{EventPayload, ServerEvent};
 pub use server::WebServer;
+pub use websocket::WebSocketState;
 
 /// Web server configuration
 #[derive(Debug, Clone)]
