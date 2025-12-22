@@ -169,10 +169,26 @@
             cursor: not-allowed;
         }
 
-        .response-chunk {
+        .response-message {
             font-family: 'SF Mono', Monaco, Consolas, monospace;
             white-space: pre-wrap;
             font-size: 13px;
+            line-height: 1.5;
+        }
+
+        .response-message .cursor {
+            display: inline-block;
+            width: 2px;
+            height: 1em;
+            background: var(--accent);
+            margin-left: 2px;
+            animation: blink 0.8s infinite;
+            vertical-align: text-bottom;
+        }
+
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0; }
         }
 
         @media (max-width: 480px) {
@@ -203,6 +219,8 @@
 
         let ws = null;
         let pendingApprovals = new Map();
+        let currentResponseEl = null;
+        let currentResponseText = '';
 
         function connect() {
             const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -237,6 +255,42 @@
         }
 
         function renderEvent(event) {
+            // Handle response chunks specially - aggregate into single message
+            if (event.type === 'response_chunk') {
+                if (!currentResponseEl) {
+                    // Start new response message
+                    currentResponseEl = document.createElement('div');
+                    currentResponseEl.className = 'event response';
+                    currentResponseEl.innerHTML = `
+                        <div class="event-header">
+                            <span class="event-type">Response</span>
+                            <span class="event-time">${new Date(event.ts).toLocaleTimeString()}</span>
+                        </div>
+                        <div class="event-content response-message"><span class="text"></span><span class="cursor"></span></div>
+                    `;
+                    eventsEl.appendChild(currentResponseEl);
+                    currentResponseText = '';
+                }
+                // Append chunk to existing response
+                currentResponseText += event.content;
+                const textEl = currentResponseEl.querySelector('.text');
+                textEl.textContent = currentResponseText;
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Handle response complete - finalize the response message
+            if (event.type === 'response_complete') {
+                if (currentResponseEl) {
+                    // Remove cursor
+                    const cursor = currentResponseEl.querySelector('.cursor');
+                    if (cursor) cursor.remove();
+                    currentResponseEl = null;
+                    currentResponseText = '';
+                }
+                return;
+            }
+
             const el = document.createElement('div');
             el.className = `event ${event.type || ''}`;
             el.dataset.seq = event.seq;
@@ -268,9 +322,6 @@
                     break;
                 case 'file_edit':
                     content = `${event.path} (${event.lines_changed} lines)`;
-                    break;
-                case 'response_chunk':
-                    content = `<span class="response-chunk">${escapeHtml(event.content)}</span>`;
                     break;
                 case 'error':
                     content = event.message;
