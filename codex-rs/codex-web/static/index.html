@@ -64,6 +64,41 @@
             content: '● ';
         }
 
+        #activity {
+            font-size: 10px;
+            text-transform: uppercase;
+            padding: 4px 12px;
+            background: #111;
+            border-bottom: 1px solid var(--border);
+        }
+
+        #activity.idle {
+            color: var(--muted);
+        }
+
+        #activity.working {
+            color: #f59e0b;
+            animation: pulse 1.5s infinite;
+        }
+
+        #activity.working::before {
+            content: '◐ ';
+            display: inline-block;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { content: '◐ '; }
+            25% { content: '◓ '; }
+            50% { content: '◑ '; }
+            75% { content: '◒ '; }
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+
         #events {
             flex: 1;
             overflow-y: auto;
@@ -311,6 +346,8 @@
         <span id="status">Connecting...</span>
     </header>
 
+    <div id="activity" class="idle">Ready for input</div>
+
     <div id="events"></div>
 
     <div id="input-area">
@@ -323,11 +360,17 @@
         const inputEl = document.getElementById('input');
         const sendBtn = document.getElementById('send');
         const statusEl = document.getElementById('status');
+        const activityEl = document.getElementById('activity');
 
         let ws = null;
         let pendingApprovals = new Map();
         let currentResponseEl = null;
         let currentResponseText = '';
+
+        function setActivity(state, text) {
+            activityEl.className = state;
+            activityEl.textContent = text;
+        }
 
         function connect() {
             const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -364,6 +407,7 @@
         function renderEvent(event) {
             // Handle response chunks specially - aggregate into single message
             if (event.type === 'response_chunk') {
+                setActivity('working', 'Generating response...');
                 if (!currentResponseEl) {
                     // Start new response message
                     currentResponseEl = document.createElement('div');
@@ -395,6 +439,7 @@
                     currentResponseEl = null;
                     currentResponseText = '';
                 }
+                setActivity('idle', 'Ready for input');
                 return;
             }
 
@@ -416,9 +461,11 @@
                     content = `${event.tool_name}: ${event.params_summary}`;
                     showApproval = true;
                     pendingApprovals.set(event.call_id, el);
+                    setActivity('working', 'Awaiting approval...');
                     break;
                 case 'tool_call_started':
                     el.className += ' tool_call_started';
+                    setActivity('working', 'Executing command...');
                     if (event.command) {
                         content = `<div>${event.tool_name || 'Command'}</div><div class="command-text">${escapeHtml(event.command)}</div>`;
                     } else {
@@ -427,6 +474,7 @@
                     break;
                 case 'tool_call_completed':
                     el.className += event.success ? ' success' : ' failed';
+                    setActivity('working', 'Processing result...');
                     const statusText = event.success ? 'Completed' : 'Failed';
                     let completedContent = `<div>${statusText}</div>`;
                     if (event.exit_code !== undefined && event.exit_code !== null) {
@@ -494,6 +542,8 @@
             `;
             eventsEl.appendChild(el);
             eventsEl.scrollTop = eventsEl.scrollHeight;
+
+            setActivity('working', 'Thinking...');
 
             ws.send(JSON.stringify({ type: 'input', content }));
             inputEl.value = '';
