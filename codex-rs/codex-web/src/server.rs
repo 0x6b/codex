@@ -11,6 +11,9 @@ use axum::Router;
 use include_dir::{Dir, include_dir};
 use tokio::net::TcpListener;
 
+use codex_protocol::protocol::Op;
+use tokio::sync::mpsc;
+
 use crate::api::{self, AppState};
 use crate::websocket::{ws_handler, WebSocketState};
 use crate::{WebServerConfig, WebServerError};
@@ -52,6 +55,44 @@ impl WebServer {
         let app_state = Arc::new(AppState::new(session_id, workspace));
 
         log::info!("Web server bound to {}", config.bind_addr);
+
+        Ok(Self {
+            config,
+            listener,
+            ws_state,
+            app_state,
+        })
+    }
+
+    /// Create and bind a new web server with Codex integration
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - Server configuration
+    /// * `session_id` - Session identifier
+    /// * `workspace` - Workspace directory
+    /// * `op_tx` - Channel for sending operations to Codex
+    ///
+    /// # Errors
+    ///
+    /// Returns error if binding fails or address is invalid.
+    pub async fn bind_with_codex(
+        config: WebServerConfig,
+        session_id: String,
+        workspace: String,
+        op_tx: mpsc::UnboundedSender<Op>,
+    ) -> Result<Self, WebServerError> {
+        // Validate bind address (security: only allow WireGuard interface)
+        validate_bind_address(&config.bind_addr)?;
+
+        let listener = TcpListener::bind(config.bind_addr)
+            .await
+            .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
+
+        let ws_state = Arc::new(WebSocketState::with_op_channel(op_tx));
+        let app_state = Arc::new(AppState::new(session_id, workspace));
+
+        log::info!("Web server bound to {} (with Codex integration)", config.bind_addr);
 
         Ok(Self {
             config,

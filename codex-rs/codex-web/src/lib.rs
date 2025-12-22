@@ -24,7 +24,7 @@ pub use api::{AppState, EventLog};
 pub use event_mapper::map_event_msg;
 pub use events::{Event, EventEnvelope, RedactedParams, ServerEvent};
 pub use server::WebServer;
-pub use websocket::WebSocketState;
+pub use websocket::{ApprovalType, PendingApproval, WebSocketState};
 
 /// Web server configuration
 #[derive(Debug, Clone)]
