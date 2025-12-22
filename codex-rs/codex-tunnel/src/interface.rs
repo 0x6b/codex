@@ -37,16 +37,22 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
 
     // Parse address to get IP and netmask
     let parts: Vec<&str> = address.split('/').collect();
-    let ip = parts.first().ok_or_else(|| InterfaceError::InvalidAddress(address.to_string()))?;
-    let _cidr: u8 = parts
+    let ip = parts
+        .first()
+        .ok_or_else(|| InterfaceError::InvalidAddress(address.to_string()))?;
+    let cidr: u8 = parts
         .get(1)
         .unwrap_or(&"24")
         .parse()
         .map_err(|_| InterfaceError::InvalidAddress(address.to_string()))?;
 
+    // Convert CIDR to netmask (e.g., 24 -> 255.255.255.0)
+    let netmask = cidr_to_netmask(cidr);
+
+    // Configure interface with proper netmask
     // Use absolute path - sudo strips PATH
     let status = Command::new("/sbin/ifconfig")
-        .args([device_name, "inet", ip, ip, "up"])
+        .args([device_name, "inet", ip, "netmask", &netmask, "up"])
         .status()
         .map_err(|e| InterfaceError::CommandFailed(format!("ifconfig: {}", e)))?;
 
@@ -57,7 +63,78 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
         )));
     }
 
+    // Add route for the WireGuard subnet
+    // Calculate network address from IP and CIDR
+    let network = calculate_network(ip, cidr)?;
+    let status = Command::new("/sbin/route")
+        .args([
+            "add",
+            "-net",
+            &format!("{}/{}", network, cidr),
+            "-interface",
+            device_name,
+        ])
+        .status()
+        .map_err(|e| InterfaceError::CommandFailed(format!("route add: {}", e)))?;
+
+    // Route might already exist, so we don't fail on non-zero exit
+    if !status.success() {
+        eprintln!(
+            "Warning: route add returned status {} (route may already exist)",
+            status
+        );
+    }
+
     Ok(())
+}
+
+/// Convert CIDR prefix length to dotted-decimal netmask
+fn cidr_to_netmask(cidr: u8) -> String {
+    let mask: u32 = if cidr == 0 {
+        0
+    } else {
+        !0u32 << (32 - cidr)
+    };
+    format!(
+        "{}.{}.{}.{}",
+        (mask >> 24) & 0xFF,
+        (mask >> 16) & 0xFF,
+        (mask >> 8) & 0xFF,
+        mask & 0xFF
+    )
+}
+
+/// Calculate network address from IP and CIDR
+fn calculate_network(ip: &str, cidr: u8) -> Result<String, InterfaceError> {
+    let octets: Vec<u8> = ip
+        .split('.')
+        .map(|s| {
+            s.parse::<u8>()
+                .map_err(|_| InterfaceError::InvalidAddress(ip.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    if octets.len() != 4 {
+        return Err(InterfaceError::InvalidAddress(ip.to_string()));
+    }
+
+    let ip_u32 =
+        ((octets[0] as u32) << 24) | ((octets[1] as u32) << 16) | ((octets[2] as u32) << 8) | (octets[3] as u32);
+
+    let mask: u32 = if cidr == 0 {
+        0
+    } else {
+        !0u32 << (32 - cidr)
+    };
+    let network = ip_u32 & mask;
+
+    Ok(format!(
+        "{}.{}.{}.{}",
+        (network >> 24) & 0xFF,
+        (network >> 16) & 0xFF,
+        (network >> 8) & 0xFF,
+        network & 0xFF
+    ))
 }
 
 #[cfg(target_os = "linux")]
