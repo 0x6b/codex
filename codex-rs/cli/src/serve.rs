@@ -298,12 +298,18 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let app_state_for_events = app_state.clone();
     let session_id_for_events = session_id.clone();
     let conversation_for_events = conversation.clone();
+    let tui_mode = cmd.tui;
 
-    // Spawn event forwarding task (Codex -> WebSocket)
+    // Spawn event forwarding task (Codex -> WebSocket + optional console output)
     let event_forward_handle = tokio::spawn(async move {
         let mut seq = 1u64;
 
         while let Ok(event) = conversation_for_events.next_event().await {
+            // Display events in console if TUI mode is enabled
+            if tui_mode {
+                print_event_to_console(&event.msg);
+            }
+
             // Track pending approvals for approval routing
             match &event.msg {
                 EventMsg::ExecApprovalRequest(e) => {
@@ -372,4 +378,89 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Print an event to the console in a TUI-like format
+fn print_event_to_console(msg: &EventMsg) {
+    use std::io::Write;
+
+    match msg {
+        // User messages
+        EventMsg::UserMessage(e) => {
+            eprintln!("\n\x1b[34m[You]\x1b[0m {}", e.message);
+        }
+
+        // Agent thinking/reasoning
+        EventMsg::AgentReasoningDelta(e) => {
+            eprint!("\x1b[90m{}\x1b[0m", e.delta);
+            let _ = std::io::stderr().flush();
+        }
+
+        // Agent response
+        EventMsg::AgentMessageDelta(e) => {
+            eprint!("\x1b[32m{}\x1b[0m", e.delta);
+            let _ = std::io::stderr().flush();
+        }
+        EventMsg::AgentMessage(e) => {
+            eprintln!("\n\x1b[32m[Claude]\x1b[0m {}", e.message);
+        }
+
+        // Command execution
+        EventMsg::ExecApprovalRequest(e) => {
+            eprintln!(
+                "\n\x1b[33m[Pending Approval]\x1b[0m {}",
+                e.command.join(" ")
+            );
+        }
+        EventMsg::ExecCommandBegin(e) => {
+            eprintln!("\n\x1b[36m[Running]\x1b[0m {}", e.command.join(" "));
+        }
+        EventMsg::ExecCommandEnd(e) => {
+            let status = if e.exit_code == 0 {
+                "\x1b[32m✓\x1b[0m"
+            } else {
+                "\x1b[31m✗\x1b[0m"
+            };
+            if !e.aggregated_output.is_empty() {
+                // Truncate output for display
+                let output = if e.aggregated_output.len() > 500 {
+                    format!("{}...", &e.aggregated_output[..500])
+                } else {
+                    e.aggregated_output.clone()
+                };
+                eprintln!("{} Exit {}\n\x1b[90m{}\x1b[0m", status, e.exit_code, output);
+            } else {
+                eprintln!("{} Exit {}", status, e.exit_code);
+            }
+        }
+
+        // File operations
+        EventMsg::ApplyPatchApprovalRequest(e) => {
+            let files: Vec<_> = e.changes.keys().take(3).collect();
+            eprintln!("\n\x1b[33m[Pending Patch]\x1b[0m {:?}", files);
+        }
+        EventMsg::PatchApplyBegin(e) => {
+            eprintln!("\n\x1b[36m[Applying Patch]\x1b[0m call_id={}", e.call_id);
+        }
+        EventMsg::PatchApplyEnd(e) => {
+            let status = if e.success { "✓" } else { "✗" };
+            eprintln!("{} Patch applied to {} files", status, e.changes.len());
+        }
+
+        // Task lifecycle
+        EventMsg::TaskStarted(_) => {
+            eprintln!("\n\x1b[36m[Task Started]\x1b[0m");
+        }
+        EventMsg::TaskComplete(_) => {
+            eprintln!("\n\x1b[36m[Task Complete]\x1b[0m");
+        }
+
+        // Errors
+        EventMsg::Error(e) => {
+            eprintln!("\n\x1b[31m[Error]\x1b[0m {}", e.message);
+        }
+
+        // Skip other events (internal events, deltas already handled, etc.)
+        _ => {}
+    }
 }
