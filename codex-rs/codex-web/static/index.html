@@ -176,6 +176,15 @@
             line-height: 1.5;
         }
 
+        .event.user-input {
+            border-left-color: var(--accent);
+            background: #1e3a5f;
+        }
+
+        .event.user-input .event-content {
+            color: var(--fg);
+        }
+
         .response-message .cursor {
             display: inline-block;
             width: 2px;
@@ -357,6 +366,19 @@
         function sendInput() {
             const content = inputEl.value.trim();
             if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+            // Display user's message
+            const el = document.createElement('div');
+            el.className = 'event user-input';
+            el.innerHTML = `
+                <div class="event-header">
+                    <span class="event-type">You</span>
+                    <span class="event-time">${new Date().toLocaleTimeString()}</span>
+                </div>
+                <div class="event-content">${escapeHtml(content)}</div>
+            `;
+            eventsEl.appendChild(el);
+            eventsEl.scrollTop = eventsEl.scrollHeight;
 
             ws.send(JSON.stringify({ type: 'input', content }));
             inputEl.value = '';
