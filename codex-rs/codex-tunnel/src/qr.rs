@@ -4,12 +4,11 @@
 
 use qrcode::QrCode;
 
-/// Print QR code to stderr for the given data
+/// Print QR code to stderr for the given data with custom header
 ///
 /// Uses Unicode half-block characters for compact display.
 /// Two QR rows are combined into one terminal row.
-/// The QR code is scannable by the WireGuard iOS/Android app.
-pub fn print_qr_code(data: &str) -> Result<(), QrError> {
+pub fn print_qr_code_with_header(data: &str, header: &str) -> Result<(), QrError> {
     let code = QrCode::new(data.as_bytes()).map_err(|e| QrError::EncodeFailed(e.to_string()))?;
 
     let colors = code.to_colors();
@@ -17,9 +16,25 @@ pub fn print_qr_code(data: &str) -> Result<(), QrError> {
 
     // Print to stderr (stdout is reserved for JSON)
     eprintln!();
-    eprintln!("Scan this QR code with WireGuard app:");
+    eprintln!("{}", header);
     eprintln!();
 
+    render_qr(&colors, width);
+
+    Ok(())
+}
+
+/// Print QR code to stderr for WireGuard config
+///
+/// Uses Unicode half-block characters for compact display.
+/// Two QR rows are combined into one terminal row.
+/// The QR code is scannable by the WireGuard iOS/Android app.
+pub fn print_qr_code(data: &str) -> Result<(), QrError> {
+    print_qr_code_with_header(data, "Scan this QR code with WireGuard app:")
+}
+
+/// Render QR code colors to stderr
+fn render_qr(colors: &[qrcode::Color], width: usize) {
     // Add quiet zone (white border)
     let quiet_zone = 2;
     let full_width = width + quiet_zone * 2;
@@ -53,10 +68,10 @@ pub fn print_qr_code(data: &str) -> Result<(), QrError> {
             // Light = white (the background)
             // We use inverted colors for better terminal visibility
             let ch = match (top, bottom) {
-                (qrcode::Color::Dark, qrcode::Color::Dark) => ' ',       // Both dark -> space
+                (qrcode::Color::Dark, qrcode::Color::Dark) => ' ', // Both dark -> space
                 (qrcode::Color::Light, qrcode::Color::Light) => '\u{2588}', // Both light -> full block
-                (qrcode::Color::Dark, qrcode::Color::Light) => '\u{2584}',  // Top dark, bottom light -> lower half
-                (qrcode::Color::Light, qrcode::Color::Dark) => '\u{2580}',  // Top light, bottom dark -> upper half
+                (qrcode::Color::Dark, qrcode::Color::Light) => '\u{2584}', // Top dark, bottom light -> lower half
+                (qrcode::Color::Light, qrcode::Color::Dark) => '\u{2580}', // Top light, bottom dark -> upper half
             };
             eprint!("{}", ch);
         }
@@ -77,8 +92,6 @@ pub fn print_qr_code(data: &str) -> Result<(), QrError> {
     eprintln!();
 
     eprintln!();
-
-    Ok(())
 }
 
 /// QR code errors
