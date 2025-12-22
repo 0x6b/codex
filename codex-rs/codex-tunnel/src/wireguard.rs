@@ -96,8 +96,9 @@ impl WireGuardTunnel {
         client_allowed_ip: &str,
     ) -> Result<Self, WireGuardError> {
         // 1. Create TUN device using the tun crate
+        // Note: Do NOT set tun_name for auto-assignment on macOS
+        // Setting tun_name("utun") fails because it tries to parse "utun"[4..] as u32
         let mut tun_config = tun::Configuration::default();
-        tun_config.tun_name("utun"); // Auto-assign on macOS
 
         #[cfg(target_os = "macos")]
         tun_config.platform_config(|p| {
