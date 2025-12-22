@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Codex</title>
+    <style>
+        :root {
+            --bg: #1a1a1a;
+            --fg: #e0e0e0;
+            --accent: #4a9eff;
+            --success: #4ade80;
+            --danger: #f87171;
+            --muted: #666;
+            --border: #333;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--fg);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        header {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-shrink: 0;
+        }
+
+        header h1 {
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        #status {
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        #status.connected {
+            color: var(--success);
+        }
+
+        #events {
+            flex: 1;
+            overflow-y: auto;
+            padding: 12px 16px;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .event {
+            padding: 10px 12px;
+            margin-bottom: 8px;
+            border-radius: 8px;
+            background: #252525;
+            border-left: 3px solid var(--accent);
+            font-size: 14px;
+            word-break: break-word;
+        }
+
+        .event.tool_call_proposed {
+            border-left-color: #f59e0b;
+        }
+
+        .event.tool_call_completed {
+            border-left-color: var(--success);
+        }
+
+        .event.error {
+            border-left-color: var(--danger);
+        }
+
+        .event-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 4px;
+        }
+
+        .event-type {
+            font-weight: 600;
+            text-transform: capitalize;
+        }
+
+        .event-time {
+            font-size: 11px;
+            color: var(--muted);
+        }
+
+        .event-content {
+            color: #aaa;
+            font-size: 13px;
+        }
+
+        .approval-buttons {
+            display: flex;
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .approval-buttons button {
+            flex: 1;
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .btn-approve {
+            background: var(--success);
+            color: #000;
+        }
+
+        .btn-reject {
+            background: var(--danger);
+            color: #fff;
+        }
+
+        #input-area {
+            padding: 12px 16px;
+            border-top: 1px solid var(--border);
+            display: flex;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+
+        #input-area input {
+            flex: 1;
+            padding: 12px 16px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #252525;
+            color: var(--fg);
+            font-size: 16px;
+            outline: none;
+        }
+
+        #input-area input:focus {
+            border-color: var(--accent);
+        }
+
+        #input-area button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            background: var(--accent);
+            color: #fff;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        #input-area button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .response-chunk {
+            font-family: 'SF Mono', Monaco, Consolas, monospace;
+            white-space: pre-wrap;
+            font-size: 13px;
+        }
+
+        @media (max-width: 480px) {
+            header { padding: 10px 12px; }
+            #events { padding: 10px 12px; }
+            #input-area { padding: 10px 12px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Codex</h1>
+        <span id="status">Connecting...</span>
+    </header>
+
+    <div id="events"></div>
+
+    <div id="input-area">
+        <input type="text" id="input" placeholder="Send a message..." autocomplete="off">
+        <button id="send" disabled>Send</button>
+    </div>
+
+    <script>
+        const eventsEl = document.getElementById('events');
+        const inputEl = document.getElementById('input');
+        const sendBtn = document.getElementById('send');
+        const statusEl = document.getElementById('status');
+
+        let ws = null;
+        let pendingApprovals = new Map();
+
+        function connect() {
+            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${protocol}//${location.host}/ws`);
+
+            ws.onopen = () => {
+                statusEl.textContent = 'Connected';
+                statusEl.className = 'connected';
+                sendBtn.disabled = false;
+            };
+
+            ws.onclose = () => {
+                statusEl.textContent = 'Disconnected';
+                statusEl.className = '';
+                sendBtn.disabled = true;
+                setTimeout(connect, 2000);
+            };
+
+            ws.onerror = () => {
+                statusEl.textContent = 'Error';
+                statusEl.className = '';
+            };
+
+            ws.onmessage = (e) => {
+                try {
+                    const event = JSON.parse(e.data);
+                    renderEvent(event);
+                } catch (err) {
+                    console.error('Failed to parse event:', err);
+                }
+            };
+        }
+
+        function renderEvent(event) {
+            const el = document.createElement('div');
+            el.className = `event ${event.type || ''}`;
+            el.dataset.seq = event.seq;
+
+            const time = new Date(event.ts).toLocaleTimeString();
+            const type = (event.type || 'event').replace(/_/g, ' ');
+
+            let content = '';
+            let showApproval = false;
+
+            switch (event.type) {
+                case 'session_started':
+                    content = `Workspace: ${event.workspace}`;
+                    break;
+                case 'tool_call_proposed':
+                    content = `${event.tool_name}: ${event.params_summary}`;
+                    showApproval = true;
+                    pendingApprovals.set(event.call_id, el);
+                    break;
+                case 'tool_call_started':
+                    content = `Executing...`;
+                    break;
+                case 'tool_call_completed':
+                    content = event.result_summary || (event.success ? 'Success' : 'Failed');
+                    break;
+                case 'file_read':
+                case 'file_write':
+                    content = event.path;
+                    break;
+                case 'file_edit':
+                    content = `${event.path} (${event.lines_changed} lines)`;
+                    break;
+                case 'response_chunk':
+                    content = `<span class="response-chunk">${escapeHtml(event.content)}</span>`;
+                    break;
+                case 'error':
+                    content = event.message;
+                    break;
+                default:
+                    content = JSON.stringify(event);
+            }
+
+            el.innerHTML = `
+                <div class="event-header">
+                    <span class="event-type">${type}</span>
+                    <span class="event-time">${time}</span>
+                </div>
+                <div class="event-content">${content}</div>
+                ${showApproval ? `
+                <div class="approval-buttons">
+                    <button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>
+                    <button class="btn-reject" onclick="reject('${event.call_id}')">Reject</button>
+                </div>
+                ` : ''}
+            `;
+
+            eventsEl.appendChild(el);
+            eventsEl.scrollTop = eventsEl.scrollHeight;
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+        }
+
+        function sendInput() {
+            const content = inputEl.value.trim();
+            if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+            ws.send(JSON.stringify({ type: 'input', content }));
+            inputEl.value = '';
+        }
+
+        function approve(callId) {
+            fetch('/api/approvals', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tool_call_id: callId, decision: 'approve' })
+            });
+            removeApprovalButtons(callId);
+        }
+
+        function reject(callId) {
+            fetch('/api/approvals', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tool_call_id: callId, decision: 'reject' })
+            });
+            removeApprovalButtons(callId);
+        }
+
+        function removeApprovalButtons(callId) {
+            const el = pendingApprovals.get(callId);
+            if (el) {
+                const buttons = el.querySelector('.approval-buttons');
+                if (buttons) buttons.remove();
+                pendingApprovals.delete(callId);
+            }
+        }
+
+        sendBtn.addEventListener('click', sendInput);
+        inputEl.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendInput();
+        });
+
+        connect();
+    </script>
+</body>
+</html>

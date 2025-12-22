@@ -3,18 +3,27 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::routing::get;
+use axum::body::Body;
+use axum::http::{header, Response, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
 use axum::Router;
+use include_dir::{Dir, include_dir};
 use tokio::net::TcpListener;
 
+use crate::api::{self, AppState};
 use crate::websocket::{ws_handler, WebSocketState};
 use crate::{WebServerConfig, WebServerError};
+
+/// Embedded static files
+static STATIC_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
 
 /// Web server for Codex serve mode
 pub struct WebServer {
     config: WebServerConfig,
     listener: TcpListener,
     ws_state: Arc<WebSocketState>,
+    app_state: Arc<AppState>,
 }
 
 impl WebServer {
@@ -27,7 +36,11 @@ impl WebServer {
     /// # Errors
     ///
     /// Returns error if binding fails or address is invalid.
-    pub async fn bind(config: WebServerConfig) -> Result<Self, WebServerError> {
+    pub async fn bind(
+        config: WebServerConfig,
+        session_id: String,
+        workspace: String,
+    ) -> Result<Self, WebServerError> {
         // Validate bind address (security: only allow WireGuard interface)
         validate_bind_address(&config.bind_addr)?;
 
@@ -36,6 +49,7 @@ impl WebServer {
             .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
 
         let ws_state = Arc::new(WebSocketState::new());
+        let app_state = Arc::new(AppState::new(session_id, workspace));
 
         log::info!("Web server bound to {}", config.bind_addr);
 
@@ -43,12 +57,18 @@ impl WebServer {
             config,
             listener,
             ws_state,
+            app_state,
         })
     }
 
     /// Get the WebSocket state for broadcasting events
     pub fn ws_state(&self) -> Arc<WebSocketState> {
         Arc::clone(&self.ws_state)
+    }
+
+    /// Get the app state for event logging
+    pub fn app_state(&self) -> Arc<AppState> {
+        Arc::clone(&self.app_state)
     }
 
     /// Get the local address the server is bound to
@@ -62,7 +82,7 @@ impl WebServer {
     ///
     /// This method blocks until the server is shut down.
     pub async fn run(self) -> Result<(), WebServerError> {
-        let app = create_router(self.ws_state);
+        let app = create_router(self.ws_state, self.app_state);
 
         log::info!("Starting web server on {}", self.config.bind_addr);
 
@@ -114,15 +134,59 @@ fn is_private_ip(ip: &std::net::IpAddr) -> bool {
 }
 
 /// Create the axum router with all routes
-fn create_router(ws_state: Arc<WebSocketState>) -> Router {
-    // TODO: Add routes in subsequent steps
-    // - POST /api/input - Send input
-    // - POST /api/approvals - Approve/reject tool calls
-    // - GET /api/session - Session info
-    // - GET /api/transcript - Event history
-    // - GET / - Static web UI
+fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Router {
+    // WebSocket routes (different state type)
+    let ws_routes = Router::new()
+        .route("/ws", get(ws_handler))
+        .with_state(ws_state);
+
+    // API routes
+    let api_routes = Router::new()
+        .route("/api/input", post(api::post_input))
+        .route("/api/approvals", post(api::post_approval))
+        .route("/api/session", get(api::get_session))
+        .route("/api/transcript", get(api::get_transcript))
+        .with_state(app_state);
+
+    // Static file routes
+    let static_routes = Router::new()
+        .route("/", get(serve_index))
+        .route("/{*path}", get(serve_static));
 
     Router::new()
-        .route("/ws", get(ws_handler))
-        .with_state(ws_state)
+        .merge(ws_routes)
+        .merge(api_routes)
+        .merge(static_routes)
+}
+
+/// Serve index.html
+async fn serve_index() -> impl IntoResponse {
+    serve_file("index.html")
+}
+
+/// Serve static files
+async fn serve_static(axum::extract::Path(path): axum::extract::Path<String>) -> impl IntoResponse {
+    serve_file(&path)
+}
+
+/// Serve a file from the embedded static directory
+fn serve_file(path: &str) -> Response<Body> {
+    match STATIC_DIR.get_file(path) {
+        Some(file) => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                .body(Body::from(file.contents()))
+                .unwrap_or_else(|_| not_found())
+        }
+        None => not_found(),
+    }
+}
+
+fn not_found() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Body::from("Not Found"))
+        .expect("failed to build response")
 }
