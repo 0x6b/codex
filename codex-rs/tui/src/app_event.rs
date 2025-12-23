@@ -208,7 +208,15 @@ pub enum AppEvent {
         /// Error message
         error: String,
     },
->>>>>>> Conflict 1 of 1 ends
+
+    /// Serve session started successfully.
+    ServeSessionStarted {
+        /// The serve session
+        session: codex_serve::ServeSession,
+    },
+
+    /// Stop the web server
+    StopWebServer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

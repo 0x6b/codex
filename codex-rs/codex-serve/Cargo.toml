@@ -1,0 +1,18 @@
+[package]
+name = "codex-serve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Internal dependencies
+codex-protocol = { workspace = true }
+codex-web = { workspace = true }
+
+# External dependencies
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

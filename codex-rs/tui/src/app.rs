@@ -1279,6 +1279,12 @@ impl App {
             AppEvent::TunnelFailed { error } => {
                 self.chat_widget.on_tunnel_failed(error);
             }
+            AppEvent::ServeSessionStarted { session } => {
+                self.chat_widget.on_serve_session_started(session);
+            }
+            AppEvent::StopWebServer => {
+                self.chat_widget.stop_web_server();
+            }
         }
         Ok(true)
     }

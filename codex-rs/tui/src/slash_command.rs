@@ -27,6 +27,7 @@ pub enum SlashCommand {
     Status,
     Mcp,
     Serve,
+    ServeStop,
     Logout,
     Quit,
     Exit,
@@ -58,6 +59,7 @@ impl SlashCommand {
             SlashCommand::Experimental => "toggle beta features",
             SlashCommand::Mcp => "list configured MCP tools",
             SlashCommand::Serve => "start web server for remote access",
+            SlashCommand::ServeStop => "stop web server",
             SlashCommand::Logout => "log out of Codex",
             SlashCommand::Rollout => "print the rollout file path",
             SlashCommand::TestApproval => "test approval request",
@@ -83,7 +85,8 @@ impl SlashCommand {
             | SlashCommand::Experimental
             | SlashCommand::Review
             | SlashCommand::Logout
-            | SlashCommand::Serve => false,
+            | SlashCommand::Serve
+            | SlashCommand::ServeStop => false,
             SlashCommand::Diff
             | SlashCommand::Mention
             | SlashCommand::Skills

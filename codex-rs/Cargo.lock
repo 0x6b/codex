@@ -1809,6 +1809,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-serve"
+version = "0.0.0"
+dependencies = [
+ "codex-protocol",
+ "codex-web",
+ "thiserror 2.0.17",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "codex-stdio-to-uds"
 version = "0.0.0"
 dependencies = [
@@ -1840,6 +1851,7 @@ dependencies = [
  "codex-file-search",
  "codex-login",
  "codex-protocol",
+ "codex-serve",
  "codex-utils-absolute-path",
  "codex-web",
  "codex-windows-sandbox",

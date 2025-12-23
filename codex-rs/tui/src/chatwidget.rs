@@ -85,7 +85,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 use tracing::debug;
 
-use codex_web::{WebServer, WebServerConfig, WebSocketState, map_event_msg};
+use codex_serve::{ServeSession, ServeConfig};
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
@@ -373,10 +373,8 @@ pub(crate) struct ChatWidget {
     external_editor_state: ExternalEditorState,
     // Last locally submitted message (for deduplication when syncing)
     last_local_submission: Option<String>,
-    // Web server state for /serve command (None if not serving)
-    web_server_state: Option<Arc<WebSocketState>>,
-    // Sequence counter for web events
-    web_event_seq: u64,
+    // Serve session for /serve command (None if not serving)
+    serve_session: Option<ServeSession>,
 }
 
 struct UserMessage {
@@ -1492,8 +1490,7 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
-            web_server_state: None,
-            web_event_seq: 0,
+            serve_session: None,
         };
 
         widget.prefetch_rate_limits();
@@ -1582,8 +1579,7 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
-            web_server_state: None,
-            web_event_seq: 0,
+            serve_session: None,
         };
 
         widget.prefetch_rate_limits();
@@ -1809,6 +1805,9 @@ impl ChatWidget {
             SlashCommand::Serve => {
                 self.show_serve_mode_picker();
             }
+            SlashCommand::ServeStop => {
+                self.app_event_tx.send(AppEvent::StopWebServer);
+            }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {
                     self.add_info_message(
@@ -2019,16 +2018,14 @@ impl ChatWidget {
     pub(crate) fn handle_codex_event(&mut self, event: Event) {
         let Event { id, msg } = event;
 
-        // Broadcast event to web clients if web server is running
-        if let Some(ref ws_state) = self.web_server_state {
+        // Broadcast event to web clients if serve session is running
+        if let Some(ref session) = self.serve_session {
             let session_id = self.conversation_id
                 .as_ref()
                 .map(|id| id.to_string())
                 .unwrap_or_else(|| "unknown".to_string());
 
-            if let Some(envelope) = map_event_msg(&msg, &session_id, &mut self.web_event_seq) {
-                ws_state.broadcast(envelope);
-            }
+            session.broadcast_event(&msg, &session_id);
         }
 
         self.dispatch_event_msg(Some(id), msg, false);
@@ -3320,7 +3317,7 @@ impl ChatWidget {
 
     /// Show the serve mode picker (local vs tunnel)
     fn show_serve_mode_picker(&mut self) {
-        if self.web_server_state.is_some() {
+        if self.serve_session.is_some() {
             self.add_info_message(
                 "Web server is already running.".to_string(),
                 None,
@@ -3373,6 +3370,14 @@ impl ChatWidget {
         );
     }
 
+    /// Called when serve session has successfully started
+    pub(crate) fn on_serve_session_started(&mut self, session: ServeSession) {
+        let bound_addr = session.bound_addr();
+        tracing::info!("Serve session stored, bound to {}", bound_addr);
+        self.serve_session = Some(session);
+        self.frame_requester.schedule_frame();
+    }
+
     /// Called when tunnel failed to start
     pub(crate) fn on_tunnel_failed(&mut self, error: String) {
         self.add_error_message(format!("Failed to start tunnel: {error}"));
@@ -3380,7 +3385,7 @@ impl ChatWidget {
 
     /// Start the web server with a specific address
     fn start_web_server_with_addr(&mut self, addr: &str, is_local: bool) {
-        if self.web_server_state.is_some() {
+        if self.serve_session.is_some() {
             self.add_info_message(
                 "Web server is already running.".to_string(),
                 None,
@@ -3395,39 +3400,56 @@ impl ChatWidget {
             .unwrap_or_else(|| "unknown".to_string());
         let workspace = self.config.cwd.display().to_string();
 
-        // Create a shared WebSocketState with the op channel
-        let ws_state = Arc::new(WebSocketState::with_op_channel(self.codex_op_tx.clone()));
-        self.web_server_state = Some(Arc::clone(&ws_state));
-
         let addr: std::net::SocketAddr = addr.parse().unwrap_or_else(|_| "127.0.0.1:8080".parse().unwrap());
-        let addr_clone = addr;
 
-        // Spawn the web server in the background with the shared state
+        // Create serve configuration
+        let config = if is_local {
+            ServeConfig::new_local(addr, session_id, workspace, self.codex_op_tx.clone())
+        } else {
+            ServeConfig::new_tunnel(addr, session_id, workspace, self.codex_op_tx.clone())
+        };
+
+        // Start the serve session asynchronously and send it back via AppEvent
+        let app_event_tx = self.app_event_tx.clone();
+        let addr_for_msg = addr;
         tokio::spawn(async move {
-            let config = if is_local {
-                WebServerConfig::new_local(addr)
-            } else {
-                WebServerConfig::new(addr)
-            };
-
-            match WebServer::bind_with_shared_state(config, session_id, workspace, ws_state).await {
-                Ok(server) => {
-                    let local_addr = server.local_addr().unwrap_or(addr_clone);
-                    tracing::info!("Web server started at http://{local_addr}");
-
-                    if let Err(e) = server.run().await {
-                        tracing::error!("Web server error: {e}");
-                    }
+            match ServeSession::start(config).await {
+                Ok(session) => {
+                    let bound_addr = session.bound_addr();
+                    tracing::info!("Serve session started at {}", bound_addr);
+                    // Send the session back to the widget
+                    app_event_tx.send(AppEvent::ServeSessionStarted { session });
                 }
                 Err(e) => {
-                    tracing::error!("Failed to start web server: {e}");
+                    tracing::error!("Failed to start serve session: {e}");
                 }
             }
         });
 
         if is_local {
             self.add_info_message(
-                format!("Web server starting at http://{addr}"),
+                format!("Web server starting at http://{addr_for_msg}"),
+                None,
+            );
+        }
+    }
+
+    /// Stop the web server
+    pub(crate) fn stop_web_server(&mut self) {
+        if let Some(session) = self.serve_session.take() {
+            let bound_addr = session.bound_addr();
+            tracing::info!("Stopping web server at {}", bound_addr);
+
+            // Stop the session asynchronously
+            tokio::spawn(async move {
+                session.stop().await;
+            });
+
+            self.add_info_message("Web server stopped.".to_string(), None);
+            self.frame_requester.schedule_frame();
+        } else {
+            self.add_info_message(
+                "No web server is running.".to_string(),
                 None,
             );
         }
