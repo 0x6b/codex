@@ -49,6 +49,7 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
             call_id: e.call_id.clone(),
             tool_name: "bash".to_string(),
             params: RedactedParams::bash_command(&e.command, 5),
+            proposed_execpolicy_amendment: e.proposed_execpolicy_amendment.clone(),
         }),
 
         // Patch approval requests (tool call proposed)
@@ -56,6 +57,7 @@ pub fn map_event_msg(msg: &EventMsg, session_id: &str, seq: &mut u64) -> Option<
             call_id: e.call_id.clone(),
             tool_name: "apply_patch".to_string(),
             params: RedactedParams::summary(format!("{} file(s)", e.changes.len())),
+            proposed_execpolicy_amendment: None,
         }),
 
         // Command execution started

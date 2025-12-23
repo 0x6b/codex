@@ -274,6 +274,101 @@ async fn handle_client_message(
             Ok(ClientMessageResponse::Accepted { id: None })
         }
 
+        ClientMessage::ApproveWithPolicy {
+            tool_call_id,
+            proposed_amendment,
+        } => {
+            log::debug!(
+                "Received approve-with-policy for tool call: {tool_call_id} (amendment: {proposed_amendment})"
+            );
+
+            // Look up the pending approval to determine the type
+            let pending = state
+                .pending_approvals
+                .read()
+                .await
+                .get(&tool_call_id)
+                .cloned();
+
+            if let Some(approval) = pending {
+                // Parse the proposed_amendment string into a command vector
+                // The string should be space-separated command tokens
+                let command_tokens: Vec<String> = proposed_amendment
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+
+                let amendment = codex_protocol::approvals::ExecPolicyAmendment::new(command_tokens);
+
+                let op = match approval.approval_type {
+                    ApprovalType::Exec => Op::ExecApproval {
+                        id: tool_call_id.clone(),
+                        decision: ReviewDecision::ApprovedExecpolicyAmendment {
+                            proposed_execpolicy_amendment: amendment,
+                        },
+                    },
+                    ApprovalType::Patch => Op::PatchApproval {
+                        id: tool_call_id.clone(),
+                        decision: ReviewDecision::ApprovedExecpolicyAmendment {
+                            proposed_execpolicy_amendment: amendment,
+                        },
+                    },
+                };
+
+                if let Err(e) = state.send_op(op) {
+                    log::error!("Failed to send approve-with-policy: {e}");
+                    return Err(e);
+                }
+
+                // Remove from pending
+                state.pending_approvals.write().await.remove(&tool_call_id);
+            } else {
+                log::warn!("No pending approval found for: {tool_call_id}");
+            }
+
+            Ok(ClientMessageResponse::Accepted { id: None })
+        }
+
+        ClientMessage::Abort {
+            tool_call_id,
+            reason,
+        } => {
+            log::debug!("Received abort for tool call: {tool_call_id} (reason: {reason:?})");
+
+            // Look up the pending approval to determine the type
+            let pending = state
+                .pending_approvals
+                .read()
+                .await
+                .get(&tool_call_id)
+                .cloned();
+
+            if let Some(approval) = pending {
+                let op = match approval.approval_type {
+                    ApprovalType::Exec => Op::ExecApproval {
+                        id: tool_call_id.clone(),
+                        decision: ReviewDecision::Abort,
+                    },
+                    ApprovalType::Patch => Op::PatchApproval {
+                        id: tool_call_id.clone(),
+                        decision: ReviewDecision::Abort,
+                    },
+                };
+
+                if let Err(e) = state.send_op(op) {
+                    log::error!("Failed to send abort: {e}");
+                    return Err(e);
+                }
+
+                // Remove from pending
+                state.pending_approvals.write().await.remove(&tool_call_id);
+            } else {
+                log::warn!("No pending approval found for: {tool_call_id}");
+            }
+
+            Ok(ClientMessageResponse::Accepted { id: None })
+        }
+
         ClientMessage::Ping => Ok(ClientMessageResponse::Pong),
     }
 }

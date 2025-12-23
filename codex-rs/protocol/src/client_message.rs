@@ -32,6 +32,23 @@ pub enum ClientMessage {
         reason: Option<String>,
     },
 
+    /// Approve a pending tool call and create an exec policy amendment
+    ApproveWithPolicy {
+        /// The tool call ID to approve
+        tool_call_id: String,
+        /// The exec policy amendment text to add
+        proposed_amendment: String,
+    },
+
+    /// Abort a pending tool call and provide feedback
+    Abort {
+        /// The tool call ID to abort
+        tool_call_id: String,
+        /// Optional feedback from user
+        #[serde(default)]
+        reason: Option<String>,
+    },
+
     /// Ping to keep connection alive
     Ping,
 }

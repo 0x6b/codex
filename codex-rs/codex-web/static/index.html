@@ -275,6 +275,32 @@
             background: var(--red);
             color: var(--bg);
         }
+
+        .btn-approve-always {
+            border-color: var(--user);
+            color: var(--user);
+        }
+
+        .btn-approve-always:hover {
+            background: var(--user);
+            color: var(--bg);
+        }
+
+        .btn-abort {
+            border-color: var(--yellow);
+            color: var(--yellow);
+        }
+
+        .btn-abort:hover {
+            background: var(--yellow);
+            color: var(--bg);
+        }
+
+        .amendment-info {
+            margin: 2px 0 0 16px;
+            color: var(--muted);
+            font-size: 11px;
+        }
     </style>
 </head>
 <body>
@@ -450,13 +476,32 @@
                 setActivity('awaiting approval...');
                 const name = event.tool_name || 'tool';
                 const summary = event.params?.summary || event.params_summary || '';
+                const hasAmendment = event.proposed_execpolicy_amendment;
+                const amendment = hasAmendment ? event.proposed_execpolicy_amendment : null;
+
                 const el = createMsg('tool', '?', `<span class="tool-name">${escapeHtml(name)}</span>: ${escapeHtml(summary)}`);
-                el.innerHTML += `
-                    <div class="approval-buttons">
-                        <button class="btn-approve" onclick="approve('${event.call_id}')">approve</button>
-                        <button class="btn-reject" onclick="reject('${event.call_id}')">reject</button>
-                    </div>
-                `;
+
+                // Build buttons based on whether amendment is available
+                let buttonsHtml = '<div class="approval-buttons">';
+                buttonsHtml += `<button class="btn-approve" onclick="approve('${event.call_id}')">approve</button>`;
+
+                if (hasAmendment) {
+                    // Convert amendment array to space-separated string for the onclick handler
+                    const amendmentStr = Array.isArray(amendment) ? amendment.join(' ') : String(amendment);
+                    const escapedAmendment = amendmentStr.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                    buttonsHtml += `<button class="btn-approve-always" onclick="approveAlways('${event.call_id}', '${escapedAmendment}')">always allow</button>`;
+                }
+
+                buttonsHtml += `<button class="btn-abort" onclick="abort('${event.call_id}')">reject & guide</button>`;
+                buttonsHtml += '</div>';
+
+                // Add amendment info if available
+                if (hasAmendment && amendment) {
+                    const commandText = amendment.join ? amendment.join(' ') : (Array.isArray(amendment) ? amendment.join(' ') : String(amendment));
+                    buttonsHtml += `<div class="amendment-info">Always allow commands starting with: ${escapeHtml(commandText)}</div>`;
+                }
+
+                el.innerHTML += buttonsHtml;
                 pendingApprovals.set(event.call_id, el);
                 eventsEl.appendChild(el);
                 eventsEl.scrollTop = eventsEl.scrollHeight;
@@ -498,11 +543,39 @@
             removeApprovalButtons(callId);
         }
 
+        function approveAlways(callId, amendmentStr) {
+            // Send the amendment as a string (space-separated command tokens)
+            fetch('/api/approvals', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    tool_call_id: callId,
+                    decision: 'approve_always',
+                    proposed_amendment: amendmentStr
+                })
+            });
+            removeApprovalButtons(callId);
+        }
+
         function reject(callId) {
             fetch('/api/approvals', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ tool_call_id: callId, decision: 'reject' })
+            });
+            removeApprovalButtons(callId);
+        }
+
+        function abort(callId) {
+            // Could add a prompt for reason, but for now just send null
+            fetch('/api/approvals', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    tool_call_id: callId,
+                    decision: 'abort',
+                    reason: null
+                })
             });
             removeApprovalButtons(callId);
         }

@@ -8,6 +8,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::approvals::ExecPolicyAmendment;
+
 /// Event envelope with metadata for ordering and identification
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS)]
 pub struct EventEnvelope {
@@ -75,6 +77,9 @@ pub enum Event {
         tool_name: String,
         /// Redacted parameters (no sensitive data like file contents)
         params: RedactedParams,
+        /// Proposed exec policy amendment (for bash commands)
+        #[serde(skip_serializing_if = "Option::is_none")]
+        proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
     },
 
     /// Tool call approved by user
@@ -266,6 +271,7 @@ mod tests {
             call_id: "call123".to_string(),
             tool_name: "bash".to_string(),
             params: RedactedParams::summary("ls -la"),
+            proposed_execpolicy_amendment: None,
         });
     }
 
@@ -452,6 +458,67 @@ mod tests {
         match (&envelope.payload, &deserialized.payload) {
             (Event::ResponseComplete, Event::ResponseComplete) => {}
             _ => panic!("Expected ResponseComplete events"),
+        }
+    }
+
+    #[test]
+    fn test_tool_call_proposed_with_execpolicy_amendment() {
+        let event = Event::ToolCallProposed {
+            call_id: "call123".to_string(),
+            tool_name: "bash".to_string(),
+            params: RedactedParams::summary("cargo test"),
+            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
+                "cargo".to_string(),
+                "test".to_string(),
+            ])),
+        };
+
+        let json = serde_json::to_string_pretty(&event).expect("Failed to serialize");
+
+        assert!(
+            json.contains("proposed_execpolicy_amendment"),
+            "JSON should contain proposed_execpolicy_amendment field when Some"
+        );
+        assert!(
+            json.contains("cargo"),
+            "JSON should contain the command from the amendment"
+        );
+
+        let deserialized: Event = serde_json::from_str(&json).expect("Failed to deserialize");
+        match deserialized {
+            Event::ToolCallProposed {
+                proposed_execpolicy_amendment: Some(amendment),
+                ..
+            } => {
+                assert_eq!(amendment.command(), &["cargo", "test"]);
+            }
+            _ => panic!("Expected ToolCallProposed with Some amendment"),
+        }
+    }
+
+    #[test]
+    fn test_tool_call_proposed_without_execpolicy_amendment() {
+        let event = Event::ToolCallProposed {
+            call_id: "call123".to_string(),
+            tool_name: "bash".to_string(),
+            params: RedactedParams::summary("ls -la"),
+            proposed_execpolicy_amendment: None,
+        };
+
+        let json = serde_json::to_string_pretty(&event).expect("Failed to serialize");
+
+        assert!(
+            !json.contains("proposed_execpolicy_amendment"),
+            "JSON should omit proposed_execpolicy_amendment field when None (skip_serializing_if)"
+        );
+
+        let deserialized: Event = serde_json::from_str(&json).expect("Failed to deserialize");
+        match deserialized {
+            Event::ToolCallProposed {
+                proposed_execpolicy_amendment: None,
+                ..
+            } => {}
+            _ => panic!("Expected ToolCallProposed with None amendment"),
         }
     }
 }

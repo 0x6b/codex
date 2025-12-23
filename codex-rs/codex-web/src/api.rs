@@ -24,13 +24,18 @@ pub struct ApprovalRequest {
     pub decision: ApprovalDecision,
     #[serde(default)]
     pub reason: Option<String>,
+    /// Optional proposed amendment for ApproveAlways decision
+    #[serde(default)]
+    pub proposed_amendment: Option<String>,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum ApprovalDecision {
     Approve,
+    ApproveAlways,
     Reject,
+    Abort,
 }
 
 /// GET /api/session response
@@ -182,5 +187,44 @@ impl EventLog {
             .filter(|e| e.seq > since_seq)
             .cloned()
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_approval_decision_serialization() {
+        let approve = serde_json::to_string(&ApprovalDecision::Approve).unwrap();
+        eprintln!("Approve: {}", approve);
+        assert_eq!(approve, "\"approve\"");
+
+        let approve_always = serde_json::to_string(&ApprovalDecision::ApproveAlways).unwrap();
+        eprintln!("ApproveAlways: {}", approve_always);
+        assert_eq!(approve_always, "\"approve_always\"");
+
+        let reject = serde_json::to_string(&ApprovalDecision::Reject).unwrap();
+        eprintln!("Reject: {}", reject);
+        assert_eq!(reject, "\"reject\"");
+
+        let abort = serde_json::to_string(&ApprovalDecision::Abort).unwrap();
+        eprintln!("Abort: {}", abort);
+        assert_eq!(abort, "\"abort\"");
+    }
+
+    #[test]
+    fn test_approval_decision_deserialization() {
+        let approve: ApprovalDecision = serde_json::from_str("\"approve\"").unwrap();
+        assert_eq!(approve, ApprovalDecision::Approve);
+
+        let approve_always: ApprovalDecision = serde_json::from_str("\"approve_always\"").unwrap();
+        assert_eq!(approve_always, ApprovalDecision::ApproveAlways);
+
+        let reject: ApprovalDecision = serde_json::from_str("\"reject\"").unwrap();
+        assert_eq!(reject, ApprovalDecision::Reject);
+
+        let abort: ApprovalDecision = serde_json::from_str("\"abort\"").unwrap();
+        assert_eq!(abort, ApprovalDecision::Abort);
     }
 }
