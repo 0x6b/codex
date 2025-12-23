@@ -221,3 +221,227 @@ impl RedactedParams {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Helper to test serialization round-trip for any Event variant
+    fn assert_roundtrip(event: Event) {
+        let json = serde_json::to_string(&event).expect("Failed to serialize");
+        let deserialized: Event = serde_json::from_str(&json).expect("Failed to deserialize");
+
+        // Compare debug representations since Event doesn't derive PartialEq
+        let original_debug = format!("{:?}", event);
+        let deserialized_debug = format!("{:?}", deserialized);
+        assert_eq!(original_debug, deserialized_debug);
+    }
+
+    #[test]
+    fn test_event_session_started_roundtrip() {
+        assert_roundtrip(Event::SessionStarted {
+            workspace: "/path/to/workspace".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_peer_joined_roundtrip() {
+        assert_roundtrip(Event::PeerJoined {
+            peer_id: "peer123".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_peer_left_roundtrip() {
+        assert_roundtrip(Event::PeerLeft {
+            peer_id: "peer456".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_tool_call_proposed_roundtrip() {
+        assert_roundtrip(Event::ToolCallProposed {
+            call_id: "call123".to_string(),
+            tool_name: "bash".to_string(),
+            params: RedactedParams::summary("ls -la"),
+        });
+    }
+
+    #[test]
+    fn test_event_tool_call_approved_roundtrip() {
+        assert_roundtrip(Event::ToolCallApproved {
+            call_id: "call123".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_tool_call_rejected_roundtrip() {
+        assert_roundtrip(Event::ToolCallRejected {
+            call_id: "call123".to_string(),
+            reason: Some("User denied permission".to_string()),
+        });
+    }
+
+    #[test]
+    fn test_event_tool_call_started_roundtrip() {
+        assert_roundtrip(Event::ToolCallStarted {
+            call_id: "call123".to_string(),
+            tool_name: Some("bash".to_string()),
+            command: Some("npm install".to_string()),
+        });
+    }
+
+    #[test]
+    fn test_event_tool_call_completed_roundtrip() {
+        assert_roundtrip(Event::ToolCallCompleted {
+            call_id: "call123".to_string(),
+            success: true,
+            result_summary: Some("Command executed successfully".to_string()),
+            exit_code: Some(0),
+            output: Some("Package installed".to_string()),
+        });
+    }
+
+    #[test]
+    fn test_event_file_read_roundtrip() {
+        assert_roundtrip(Event::FileRead {
+            path: "/path/to/file.rs".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_file_write_roundtrip() {
+        assert_roundtrip(Event::FileWrite {
+            path: "/path/to/output.txt".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_file_edit_roundtrip() {
+        assert_roundtrip(Event::FileEdit {
+            path: "/path/to/source.rs".to_string(),
+            lines_changed: 42,
+        });
+    }
+
+    #[test]
+    fn test_event_thinking_chunk_roundtrip() {
+        assert_roundtrip(Event::ThinkingChunk {
+            content: "Analyzing the code structure...".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_response_chunk_roundtrip() {
+        assert_roundtrip(Event::ResponseChunk {
+            content: "Here is my response".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_event_response_complete_roundtrip() {
+        assert_roundtrip(Event::ResponseComplete);
+    }
+
+    #[test]
+    fn test_event_user_input_submitted_roundtrip() {
+        assert_roundtrip(Event::UserInputSubmitted {
+            content: "What is the weather today?".to_string(),
+            source: Some("web".to_string()),
+        });
+    }
+
+    #[test]
+    fn test_event_error_roundtrip() {
+        assert_roundtrip(Event::Error {
+            message: "Connection timeout".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_redacted_params_summary() {
+        let params = RedactedParams::summary("Simple summary text");
+        assert_eq!(params.summary, "Simple summary text");
+        assert!(params.command_preview.is_none());
+        assert!(params.file_path.is_none());
+    }
+
+    #[test]
+    fn test_redacted_params_bash_command_short() {
+        let command = vec!["ls".to_string(), "-la".to_string()];
+        let params = RedactedParams::bash_command(&command, 5);
+
+        assert_eq!(params.summary, "ls -la");
+        assert_eq!(params.command_preview, Some(vec!["ls".to_string(), "-la".to_string()]));
+        assert!(params.file_path.is_none());
+    }
+
+    #[test]
+    fn test_redacted_params_bash_command_truncated() {
+        let command = vec![
+            "cargo".to_string(),
+            "test".to_string(),
+            "--verbose".to_string(),
+            "--all".to_string(),
+            "--features".to_string(),
+            "foo".to_string(),
+        ];
+        let params = RedactedParams::bash_command(&command, 3);
+
+        assert_eq!(params.summary, "cargo test --verbose ...");
+        assert_eq!(
+            params.command_preview,
+            Some(vec!["cargo".to_string(), "test".to_string(), "--verbose".to_string()])
+        );
+        assert!(params.file_path.is_none());
+    }
+
+    #[test]
+    fn test_redacted_params_file_op() {
+        let params = RedactedParams::file_op("/path/to/file.rs", "read");
+
+        assert_eq!(params.summary, "read /path/to/file.rs");
+        assert!(params.command_preview.is_none());
+        assert_eq!(params.file_path, Some("/path/to/file.rs".to_string()));
+    }
+
+    #[test]
+    fn test_event_envelope_creation() {
+        let event = Event::SessionStarted {
+            workspace: "/workspace".to_string(),
+        };
+
+        let envelope = EventEnvelope::new(1, "session123".to_string(), event);
+
+        assert_eq!(envelope.seq, 1);
+        assert_eq!(envelope.session_id, "session123");
+        assert!(envelope.ts > 0); // Timestamp should be set
+
+        // Verify payload matches
+        match &envelope.payload {
+            Event::SessionStarted { workspace } => {
+                assert_eq!(workspace, "/workspace");
+            }
+            _ => panic!("Expected SessionStarted event"),
+        }
+    }
+
+    #[test]
+    fn test_event_envelope_serialization() {
+        let event = Event::ResponseComplete;
+        let envelope = EventEnvelope::new(42, "sess456".to_string(), event);
+
+        let json = serde_json::to_string(&envelope).expect("Failed to serialize envelope");
+        let deserialized: EventEnvelope = serde_json::from_str(&json).expect("Failed to deserialize envelope");
+
+        assert_eq!(envelope.seq, deserialized.seq);
+        assert_eq!(envelope.session_id, deserialized.session_id);
+        assert_eq!(envelope.ts, deserialized.ts);
+
+        // Verify both are ResponseComplete
+        match (&envelope.payload, &deserialized.payload) {
+            (Event::ResponseComplete, Event::ResponseComplete) => {},
+            _ => panic!("Expected ResponseComplete events"),
+        }
+    }
+}

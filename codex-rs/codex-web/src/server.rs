@@ -288,3 +288,246 @@ fn not_found() -> Response<Body> {
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    // Tests for is_private_ip()
+    mod is_private_ip_tests {
+        use super::*;
+
+        #[test]
+        fn test_private_10_network() {
+            // 10.0.0.0/8 range (includes WireGuard default)
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(10, 255, 255, 254))));
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(10, 13, 13, 1)))); // WireGuard typical
+        }
+
+        #[test]
+        fn test_private_172_network() {
+            // 172.16.0.0/12 range
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1))));
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(172, 31, 255, 254))));
+        }
+
+        #[test]
+        fn test_private_192_network() {
+            // 192.168.0.0/16 range
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1))));
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(192, 168, 255, 254))));
+        }
+
+        #[test]
+        fn test_public_ips() {
+            // Public IPs should not be considered private
+            assert!(!is_private_ip(&IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)))); // Google DNS
+            assert!(!is_private_ip(&IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)))); // Cloudflare DNS
+            assert!(!is_private_ip(&IpAddr::V4(Ipv4Addr::new(44, 55, 66, 77)))); // Random public
+        }
+
+        #[test]
+        fn test_loopback_not_private() {
+            // Loopback is not considered private by this function
+            assert!(!is_private_ip(&IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))));
+        }
+
+        #[test]
+        fn test_ipv6_not_private() {
+            // IPv6 addresses are not handled (returns false)
+            assert!(!is_private_ip(&IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))));
+            assert!(!is_private_ip(&IpAddr::V6(Ipv6Addr::LOCALHOST)));
+        }
+    }
+
+    // Tests for validate_bind_address()
+    mod validate_bind_address_tests {
+        use super::*;
+
+        #[test]
+        fn test_reject_unspecified_ipv4() {
+            // 0.0.0.0 should always be rejected
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_err());
+            assert!(matches!(result, Err(WebServerError::InvalidBindAddress(_))));
+            if let Err(WebServerError::InvalidBindAddress(msg)) = result {
+                assert!(msg.contains("0.0.0.0"));
+                assert!(msg.contains("security"));
+            }
+        }
+
+        #[test]
+        fn test_reject_unspecified_ipv6() {
+            // :: should always be rejected
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_err());
+            assert!(matches!(result, Err(WebServerError::InvalidBindAddress(_))));
+        }
+
+        #[test]
+        fn test_reject_loopback_without_flag() {
+            // 127.0.0.1 should be rejected without allow_localhost
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_err());
+            assert!(matches!(result, Err(WebServerError::InvalidBindAddress(_))));
+            if let Err(WebServerError::InvalidBindAddress(msg)) = result {
+                assert!(msg.contains("loopback"));
+                assert!(msg.contains("--local"));
+            }
+        }
+
+        #[test]
+        fn test_allow_loopback_with_flag() {
+            // 127.0.0.1 should be accepted with allow_localhost
+            let config = WebServerConfig::new_local(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_ok());
+        }
+
+        #[test]
+        fn test_allow_loopback_ipv6_with_flag() {
+            // ::1 should be accepted with allow_localhost
+            let config = WebServerConfig::new_local(SocketAddr::new(
+                IpAddr::V6(Ipv6Addr::LOCALHOST),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_ok());
+        }
+
+        #[test]
+        fn test_allow_private_ip_10_network() {
+            // 10.x.x.x should be accepted (WireGuard typical)
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(10, 13, 13, 1)),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_ok());
+        }
+
+        #[test]
+        fn test_allow_private_ip_172_network() {
+            // 172.16.x.x should be accepted
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_ok());
+        }
+
+        #[test]
+        fn test_allow_private_ip_192_network() {
+            // 192.168.x.x should be accepted
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_ok());
+        }
+
+        #[test]
+        fn test_allow_public_ip_with_warning() {
+            // Public IPs should be allowed but logged as a warning
+            // (we can't test the log output here, just that it succeeds)
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+                8080,
+            ));
+            let result = validate_bind_address(&config);
+            assert!(result.is_ok());
+        }
+    }
+
+    // Integration-style tests for server creation
+    mod server_tests {
+        use super::*;
+
+        #[tokio::test]
+        async fn test_bind_rejects_invalid_address() {
+            let config = WebServerConfig::new(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                0, // use port 0 for OS to assign
+            ));
+            let result = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
+            assert!(result.is_err());
+        }
+
+        #[tokio::test]
+        async fn test_bind_succeeds_with_localhost_flag() {
+            let config = WebServerConfig::new_local(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                0, // use port 0 for OS to assign
+            ));
+            let result = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
+            assert!(result.is_ok());
+
+            // Verify we can get the bound address
+            if let Ok(server) = result {
+                let addr = server.local_addr();
+                assert!(addr.is_ok());
+            }
+        }
+
+        #[tokio::test]
+        async fn test_bind_succeeds_with_private_ip() {
+            // Try to bind to 127.0.0.1 with allow_localhost for testing
+            // (we can't test actual private IPs without network setup)
+            let config = WebServerConfig::new_local(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                0,
+            ));
+            let result = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
+            assert!(result.is_ok());
+        }
+
+        #[tokio::test]
+        async fn test_ws_state_accessible() {
+            let config = WebServerConfig::new_local(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                0,
+            ));
+            let server = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string())
+                .await
+                .expect("Failed to create server");
+
+            // Verify we can access the WebSocket state
+            let ws_state = server.ws_state();
+            assert!(Arc::strong_count(&ws_state) >= 2); // At least server + our clone
+        }
+
+        #[tokio::test]
+        async fn test_app_state_accessible() {
+            let config = WebServerConfig::new_local(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                0,
+            ));
+            let server = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string())
+                .await
+                .expect("Failed to create server");
+
+            // Verify we can access the app state
+            let app_state = server.app_state();
+            assert!(Arc::strong_count(&app_state) >= 2); // At least server + our clone
+        }
+    }
+}
