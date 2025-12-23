@@ -105,7 +105,9 @@ struct TunnelConfig {
 #[tokio::main]
 async fn main() {
     // Initialize logging to stderr
+    // Filter out noisy gotatun keepalive warnings that interfere with TUI
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .filter_module("gotatun", log::LevelFilter::Error)
         .target(env_logger::Target::Stderr)
         .init();
 
