@@ -3413,14 +3413,14 @@ impl ChatWidget {
             match WebServer::bind_with_shared_state(config, session_id, workspace, ws_state).await {
                 Ok(server) => {
                     let local_addr = server.local_addr().unwrap_or(addr_clone);
-                    eprintln!("[codex-tui] Web server started at http://{local_addr}");
+                    tracing::info!("Web server started at http://{local_addr}");
 
                     if let Err(e) = server.run().await {
-                        eprintln!("[codex-tui] Web server error: {e}");
+                        tracing::error!("Web server error: {e}");
                     }
                 }
                 Err(e) => {
-                    eprintln!("[codex-tui] Failed to start web server: {e}");
+                    tracing::error!("Failed to start web server: {e}");
                 }
             }
         });
