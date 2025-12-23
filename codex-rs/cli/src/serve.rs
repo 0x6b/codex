@@ -50,6 +50,9 @@ impl TunnelHandle {
     pub fn spawn(cmd: &ServeCommand) -> anyhow::Result<Self> {
         let tunnel_path = find_tunnel_binary()?;
 
+        // Add spacing before password prompt for better terminal recovery
+        eprintln!();
+        eprintln!();
         eprintln!("Starting WireGuard tunnel (requires sudo)...");
 
         let mut args = vec![
