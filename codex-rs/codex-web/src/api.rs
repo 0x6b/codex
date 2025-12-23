@@ -26,6 +26,7 @@ pub struct ApprovalRequest {
     pub reason: Option<String>,
     /// Optional proposed amendment for ApproveAlways decision
     #[serde(default)]
+    #[allow(dead_code)] // TODO: Wire this up when REST API approval handler is implemented
     pub proposed_amendment: Option<String>,
 }
 

@@ -35,12 +35,6 @@ use crate::ServeCommand;
 pub struct TunnelConfig {
     /// WireGuard interface IP
     pub wg_ip: String,
-    /// WireGuard listen port
-    pub listen_port: u16,
-    /// Server's public key (base64)
-    pub server_pubkey: String,
-    /// Ready-to-use WireGuard client config
-    pub client_config: String,
     /// Web UI URL
     pub web_url: String,
 }
@@ -83,7 +77,7 @@ impl TunnelHandle {
             .stdout(Stdio::piped()) // To read JSON config
             .stderr(Stdio::inherit()) // Pass tunnel logs through
             .spawn()
-            .map_err(|e| anyhow::anyhow!("Failed to spawn sudo: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to spawn sudo: {e}"))?;
 
         // Read JSON config from stdout (single line)
         let stdout = child
@@ -95,20 +89,19 @@ impl TunnelHandle {
         let mut json_line = String::new();
         reader
             .read_line(&mut json_line)
-            .map_err(|e| anyhow::anyhow!("Failed to read tunnel config: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to read tunnel config: {e}"))?;
 
         if json_line.is_empty() {
             // Check if process exited
-            if let Ok(Some(status)) = child.try_wait() {
-                if !status.success() {
-                    anyhow::bail!("codex-tunnel exited with status: {}", status);
+            if let Ok(Some(status)) = child.try_wait()
+                && !status.success() {
+                    anyhow::bail!("codex-tunnel exited with status: {status}");
                 }
-            }
             anyhow::bail!("No configuration received from codex-tunnel");
         }
 
         let config: TunnelConfig = serde_json::from_str(&json_line).map_err(|e| {
-            anyhow::anyhow!("Failed to parse tunnel config: {}\nJSON: {}", e, json_line)
+            anyhow::anyhow!("Failed to parse tunnel config: {e}\nJSON: {json_line}")
         })?;
 
         eprintln!("Tunnel ready: {}", config.web_url);
@@ -124,7 +117,7 @@ impl TunnelHandle {
         use nix::unistd::Pid;
 
         let pid = Pid::from_raw(self.child.id() as i32);
-        kill(pid, Signal::SIGTERM).map_err(|e| anyhow::anyhow!("Failed to send SIGTERM: {}", e))?;
+        kill(pid, Signal::SIGTERM).map_err(|e| anyhow::anyhow!("Failed to send SIGTERM: {e}"))?;
         Ok(())
     }
 
@@ -160,14 +153,13 @@ impl Drop for TunnelHandle {
 /// then falls back to PATH.
 fn find_tunnel_binary() -> anyhow::Result<std::path::PathBuf> {
     // Try same directory as current executable
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(dir) = current_exe.parent() {
+    if let Ok(current_exe) = std::env::current_exe()
+        && let Some(dir) = current_exe.parent() {
             let tunnel_path = dir.join("codex-tunnel");
             if tunnel_path.exists() {
                 return Ok(tunnel_path);
             }
         }
-    }
 
     // Try which/where to find in PATH
     if let Ok(path) = which::which("codex-tunnel") {
@@ -215,7 +207,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
         codex_core::config::ConfigOverrides::default(),
     )
     .await
-    .map_err(|e| anyhow::anyhow!("Failed to load config: {}", e))?;
+    .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
 
     // Create auth manager
     let auth_manager = AuthManager::shared(
@@ -232,7 +224,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
         // Local mode: bind to localhost
         let addr: SocketAddr = format!("127.0.0.1:{}", cmd.web_port)
             .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid bind address: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Invalid bind address: {e}"))?;
         let url = format!("http://127.0.0.1:{}", cmd.web_port);
         (addr, url, None)
     } else {
@@ -240,7 +232,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
         let tunnel = TunnelHandle::spawn(&cmd)?;
         let addr: SocketAddr = format!("{}:{}", tunnel.config.wg_ip, cmd.web_port)
             .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid bind address: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Invalid bind address: {e}"))?;
         let url = tunnel.config.web_url.clone();
         (addr, url, Some(tunnel))
     };
@@ -257,7 +249,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let (op_tx, mut op_rx) = mpsc::unbounded_channel::<Op>();
 
     // Start web server with Codex integration
-    eprintln!("Starting web server on {}...", bind_addr);
+    eprintln!("Starting web server on {bind_addr}...");
     let web_config = if cmd.local {
         WebServerConfig::new_local(bind_addr)
     } else {
@@ -272,7 +264,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let app_state = web_server.app_state();
 
     eprintln!();
-    eprintln!("Web UI: {}", web_url);
+    eprintln!("Web UI: {web_url}");
     if !cmd.local {
         eprintln!();
         eprintln!("Scan the QR code above with the WireGuard app on your phone.");
@@ -288,7 +280,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     } = conversation_manager
         .new_conversation(config)
         .await
-        .map_err(|e| anyhow::anyhow!("Failed to start Codex session: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Failed to start Codex session: {e}"))?;
 
     eprintln!("Codex session started. Ready for input from web UI.");
     eprintln!("Press Ctrl+C to stop.");
@@ -348,9 +340,9 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let conversation_for_ops = conversation.clone();
     let op_forward_handle = tokio::spawn(async move {
         while let Some(op) = op_rx.recv().await {
-            eprintln!("[codex-web] Forwarding op to Codex: {:?}", op);
+            eprintln!("[codex-web] Forwarding op to Codex: {op:?}");
             if let Err(e) = conversation_for_ops.submit(op).await {
-                eprintln!("[codex-web] Failed to submit op: {}", e);
+                eprintln!("[codex-web] Failed to submit op: {e}");
             }
         }
         eprintln!("[codex-web] Op forwarding loop ended");
@@ -359,7 +351,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     // Run web server in background
     let server_handle = tokio::spawn(async move {
         if let Err(e) = web_server.run().await {
-            eprintln!("Web server error: {}", e);
+            eprintln!("Web server error: {e}");
         }
     });
 
@@ -446,7 +438,7 @@ fn print_event_to_console(msg: &EventMsg) {
         // File operations
         EventMsg::ApplyPatchApprovalRequest(e) => {
             let files: Vec<_> = e.changes.keys().take(3).collect();
-            eprintln!("\n\x1b[33m[Pending Patch]\x1b[0m {:?}", files);
+            eprintln!("\n\x1b[33m[Pending Patch]\x1b[0m {files:?}");
         }
         EventMsg::PatchApplyBegin(e) => {
             eprintln!("\n\x1b[36m[Applying Patch]\x1b[0m call_id={}", e.call_id);
