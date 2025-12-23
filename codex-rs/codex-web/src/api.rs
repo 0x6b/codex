@@ -5,11 +5,14 @@ use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use codex_protocol::protocol::Op;
+use codex_protocol::protocol::ReviewDecision;
 use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
 
 use crate::events::ServerEvent;
+use crate::websocket::WebSocketState;
 
 /// POST /api/input request body
 #[derive(Debug, Deserialize)]
@@ -26,7 +29,6 @@ pub struct ApprovalRequest {
     pub reason: Option<String>,
     /// Optional proposed amendment for ApproveAlways decision
     #[serde(default)]
-    #[allow(dead_code)] // TODO: Wire this up when REST API approval handler is implemented
     pub proposed_amendment: Option<String>,
 }
 
@@ -83,23 +85,130 @@ pub async fn post_input(
 
 /// POST /api/approvals - Approve or reject a tool call
 pub async fn post_approval(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(req): Json<ApprovalRequest>,
 ) -> impl IntoResponse {
-    let decision = if req.decision == ApprovalDecision::Approve {
-        "approval"
-    } else {
-        "rejection"
-    };
-    let reason = req.reason.as_deref();
     log::debug!(
-        "API: Received {decision} for tool call {} (reason: {reason:?})",
-        req.tool_call_id
+        "API: Received {:?} for tool call {} (reason: {:?})",
+        req.decision,
+        req.tool_call_id,
+        req.reason
     );
 
-    // TODO: Route to approval handler
-    // TODO: Return 404 if tool_call_id not found
-    // TODO: Return 409 if already decided
+    // Get WebSocket state for approval handling
+    let ws_state = match &state.ws_state {
+        Some(ws) => ws,
+        None => {
+            log::error!("No WebSocket state available for approval handling");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiResponse {
+                    success: false,
+                    message: Some("Approval handling not available".to_string()),
+                }),
+            );
+        }
+    };
+
+    // Look up the pending approval to determine the type
+    let pending = ws_state
+        .pending_approvals
+        .read()
+        .await
+        .get(&req.tool_call_id)
+        .cloned();
+
+    let approval = match pending {
+        Some(a) => a,
+        None => {
+            log::warn!("No pending approval found for: {}", req.tool_call_id);
+            return (
+                StatusCode::NOT_FOUND,
+                Json(ApiResponse {
+                    success: false,
+                    message: Some("No pending approval found".to_string()),
+                }),
+            );
+        }
+    };
+
+    // Build the appropriate Op based on decision
+    let op = match req.decision {
+        ApprovalDecision::Approve => match approval.approval_type {
+            crate::websocket::ApprovalType::Exec => Op::ExecApproval {
+                id: req.tool_call_id.clone(),
+                decision: ReviewDecision::Approved,
+            },
+            crate::websocket::ApprovalType::Patch => Op::PatchApproval {
+                id: req.tool_call_id.clone(),
+                decision: ReviewDecision::Approved,
+            },
+        },
+        ApprovalDecision::ApproveAlways => {
+            // Parse the proposed_amendment string into a command vector
+            let amendment_str = req.proposed_amendment.unwrap_or_default();
+            let command_tokens: Vec<String> = amendment_str
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            let amendment =
+                codex_protocol::approvals::ExecPolicyAmendment::new(command_tokens);
+
+            match approval.approval_type {
+                crate::websocket::ApprovalType::Exec => Op::ExecApproval {
+                    id: req.tool_call_id.clone(),
+                    decision: ReviewDecision::ApprovedExecpolicyAmendment {
+                        proposed_execpolicy_amendment: amendment,
+                    },
+                },
+                crate::websocket::ApprovalType::Patch => Op::PatchApproval {
+                    id: req.tool_call_id.clone(),
+                    decision: ReviewDecision::ApprovedExecpolicyAmendment {
+                        proposed_execpolicy_amendment: amendment,
+                    },
+                },
+            }
+        }
+        ApprovalDecision::Reject => match approval.approval_type {
+            crate::websocket::ApprovalType::Exec => Op::ExecApproval {
+                id: req.tool_call_id.clone(),
+                decision: ReviewDecision::Denied,
+            },
+            crate::websocket::ApprovalType::Patch => Op::PatchApproval {
+                id: req.tool_call_id.clone(),
+                decision: ReviewDecision::Denied,
+            },
+        },
+        ApprovalDecision::Abort => match approval.approval_type {
+            crate::websocket::ApprovalType::Exec => Op::ExecApproval {
+                id: req.tool_call_id.clone(),
+                decision: ReviewDecision::Abort,
+            },
+            crate::websocket::ApprovalType::Patch => Op::PatchApproval {
+                id: req.tool_call_id.clone(),
+                decision: ReviewDecision::Abort,
+            },
+        },
+    };
+
+    // Send the operation to Codex
+    if let Err(e) = ws_state.send_op(op) {
+        log::error!("Failed to send approval: {e}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse {
+                success: false,
+                message: Some(format!("Failed to send approval: {e}")),
+            }),
+        );
+    }
+
+    // Remove from pending approvals
+    ws_state
+        .pending_approvals
+        .write()
+        .await
+        .remove(&req.tool_call_id);
 
     (
         StatusCode::OK,
@@ -139,6 +248,8 @@ pub struct AppState {
     pub session_id: String,
     pub workspace: String,
     pub event_log: EventLog,
+    /// Optional reference to WebSocket state for approval handling
+    pub ws_state: Option<Arc<WebSocketState>>,
 }
 
 impl AppState {
@@ -147,6 +258,21 @@ impl AppState {
             session_id,
             workspace,
             event_log: EventLog::new(1000),
+            ws_state: None,
+        }
+    }
+
+    /// Create app state with WebSocket state for approval handling
+    pub fn with_ws_state(
+        session_id: String,
+        workspace: String,
+        ws_state: Arc<WebSocketState>,
+    ) -> Self {
+        Self {
+            session_id,
+            workspace,
+            event_log: EventLog::new(1000),
+            ws_state: Some(ws_state),
         }
     }
 }

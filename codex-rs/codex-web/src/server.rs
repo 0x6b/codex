@@ -59,7 +59,11 @@ impl WebServer {
             .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
 
         let ws_state = Arc::new(WebSocketState::new());
-        let app_state = Arc::new(AppState::new(session_id, workspace));
+        let app_state = Arc::new(AppState::with_ws_state(
+            session_id,
+            workspace,
+            Arc::clone(&ws_state),
+        ));
 
         log::info!(
             "Web server bound to {bind_addr}",
@@ -100,7 +104,11 @@ impl WebServer {
             .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
 
         let ws_state = Arc::new(WebSocketState::with_op_channel(op_tx));
-        let app_state = Arc::new(AppState::new(session_id, workspace));
+        let app_state = Arc::new(AppState::with_ws_state(
+            session_id,
+            workspace,
+            Arc::clone(&ws_state),
+        ));
 
         log::info!(
             "Web server bound to {bind_addr} (with Codex integration)",
@@ -143,7 +151,11 @@ impl WebServer {
             .await
             .map_err(|e| WebServerError::BindFailed(e.to_string()))?;
 
-        let app_state = Arc::new(AppState::new(session_id, workspace));
+        let app_state = Arc::new(AppState::with_ws_state(
+            session_id,
+            workspace,
+            Arc::clone(&ws_state),
+        ));
 
         log::info!(
             "Web server bound to {bind_addr} (with shared state)",
@@ -240,7 +252,7 @@ fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Rou
     // WebSocket routes (different state type)
     let ws_routes = Router::new()
         .route("/ws", get(ws_handler))
-        .with_state(ws_state);
+        .with_state(Arc::clone(&ws_state));
 
     // API routes
     let api_routes = Router::new()
