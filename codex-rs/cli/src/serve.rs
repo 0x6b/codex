@@ -4,17 +4,27 @@
 //! Supports local mode (--local) for testing without tunnel.
 //! Supports TUI mode (--tui) to display agent activity alongside web server.
 
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
+use std::io::BufReader;
 use std::net::SocketAddr;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
 
+use codex_core::AuthManager;
+use codex_core::ConversationManager;
+use codex_core::NewConversation;
 use codex_core::config::Config;
-use codex_core::protocol::{EventMsg, Op, SessionSource};
-use codex_core::{AuthManager, ConversationManager, NewConversation};
-use codex_web::{
-    map_event_msg, ApprovalType, Event, EventEnvelope, WebServer, WebServerConfig,
-};
+use codex_core::protocol::EventMsg;
+use codex_core::protocol::Op;
+use codex_core::protocol::SessionSource;
+use codex_web::ApprovalType;
+use codex_web::Event;
+use codex_web::EventEnvelope;
+use codex_web::WebServer;
+use codex_web::WebServerConfig;
+use codex_web::map_event_msg;
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
@@ -97,8 +107,9 @@ impl TunnelHandle {
             anyhow::bail!("No configuration received from codex-tunnel");
         }
 
-        let config: TunnelConfig = serde_json::from_str(&json_line)
-            .map_err(|e| anyhow::anyhow!("Failed to parse tunnel config: {}\nJSON: {}", e, json_line))?;
+        let config: TunnelConfig = serde_json::from_str(&json_line).map_err(|e| {
+            anyhow::anyhow!("Failed to parse tunnel config: {}\nJSON: {}", e, json_line)
+        })?;
 
         eprintln!("Tunnel ready: {}", config.web_url);
 
@@ -108,7 +119,8 @@ impl TunnelHandle {
     /// Send SIGTERM to the tunnel process
     #[cfg(unix)]
     pub fn terminate(&mut self) -> anyhow::Result<()> {
-        use nix::sys::signal::{Signal, kill};
+        use nix::sys::signal::Signal;
+        use nix::sys::signal::kill;
         use nix::unistd::Pid;
 
         let pid = Pid::from_raw(self.child.id() as i32);
@@ -118,7 +130,9 @@ impl TunnelHandle {
 
     #[cfg(not(unix))]
     pub fn terminate(&mut self) -> anyhow::Result<()> {
-        self.child.kill().map_err(|e| anyhow::anyhow!("Failed to kill tunnel: {}", e))?;
+        self.child
+            .kill()
+            .map_err(|e| anyhow::anyhow!("Failed to kill tunnel: {}", e))?;
         Ok(())
     }
 
@@ -162,7 +176,9 @@ fn find_tunnel_binary() -> anyhow::Result<std::path::PathBuf> {
 
     // Try common cargo target directories (for development)
     for profile in ["debug", "release"] {
-        let cargo_path = std::path::Path::new("target").join(profile).join("codex-tunnel");
+        let cargo_path = std::path::Path::new("target")
+            .join(profile)
+            .join("codex-tunnel");
         if cargo_path.exists() {
             return Ok(std::fs::canonicalize(cargo_path)?);
         }
@@ -209,10 +225,7 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     );
 
     // Create conversation manager
-    let conversation_manager = Arc::new(ConversationManager::new(
-        auth_manager,
-        SessionSource::Cli,
-    ));
+    let conversation_manager = Arc::new(ConversationManager::new(auth_manager, SessionSource::Cli));
 
     // Handle local vs tunnel mode
     let (bind_addr, web_url, tunnel): (SocketAddr, String, Option<TunnelHandle>) = if cmd.local {
@@ -250,13 +263,9 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     } else {
         WebServerConfig::new(bind_addr)
     };
-    let web_server = WebServer::bind_with_codex(
-        web_config,
-        session_id.clone(),
-        workspace.clone(),
-        op_tx,
-    )
-    .await?;
+    let web_server =
+        WebServer::bind_with_codex(web_config, session_id.clone(), workspace.clone(), op_tx)
+            .await?;
 
     // Get references for event forwarding
     let ws_state = web_server.ws_state();

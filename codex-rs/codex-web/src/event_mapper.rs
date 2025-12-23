@@ -5,7 +5,9 @@
 
 use codex_protocol::protocol::EventMsg;
 
-use crate::events::{Event, EventEnvelope, RedactedParams};
+use crate::events::Event;
+use crate::events::EventEnvelope;
+use crate::events::RedactedParams;
 
 /// Map an internal EventMsg to a web Event, if applicable.
 ///
@@ -173,10 +175,11 @@ fn truncate_output(s: &str, max_len: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codex_protocol::protocol::{
-        AgentMessageDeltaEvent, AskForApproval, SandboxPolicy, SessionConfiguredEvent,
-    };
     use codex_protocol::ConversationId;
+    use codex_protocol::protocol::AgentMessageDeltaEvent;
+    use codex_protocol::protocol::AskForApproval;
+    use codex_protocol::protocol::SandboxPolicy;
+    use codex_protocol::protocol::SessionConfiguredEvent;
     use std::path::PathBuf;
 
     #[test]

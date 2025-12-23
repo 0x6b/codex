@@ -8,8 +8,12 @@ use std::iter;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-use gotatun::packet::{Ip, Packet, PacketBufPool};
-use gotatun::tun::{IpRecv, IpSend, MtuWatcher};
+use gotatun::packet::Ip;
+use gotatun::packet::Packet;
+use gotatun::packet::PacketBufPool;
+use gotatun::tun::IpRecv;
+use gotatun::tun::IpSend;
+use gotatun::tun::MtuWatcher;
 use tun::AbstractDevice;
 
 /// 4-byte address family header length
@@ -60,13 +64,6 @@ impl MacOsTunDevice {
             mtu: rx.into(),
         })
     }
-
-    /// Get the TUN device name
-    pub fn tun_name(&self) -> io::Result<String> {
-        self.inner
-            .tun_name()
-            .map_err(|e| io::Error::other(e.to_string()))
-    }
 }
 
 impl IpSend for MacOsTunDevice {
@@ -86,7 +83,7 @@ impl IpSend for MacOsTunDevice {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("Unknown IP version: {v}"),
-                ))
+                ));
             }
         };
 

@@ -343,18 +343,19 @@ pub struct TunnelConfig {
 ///
 /// This temporarily restores the terminal to allow the user to enter their
 /// sudo password, then resumes the TUI after the tunnel is started.
-async fn spawn_tunnel_with_suspend(
-    _tui: &mut tui::Tui,
-    web_port: u16,
-) -> Result<TunnelConfig> {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result<TunnelConfig> {
+    use std::io::BufRead;
+    use std::io::BufReader;
+    use std::io::Write;
+    use std::process::Command;
+    use std::process::Stdio;
 
     // Find the codex-tunnel binary
     let tunnel_path = find_tunnel_binary()?;
 
     // Temporarily restore terminal for sudo password prompt
-    eprintln!("\n[Suspending TUI for tunnel setup...]\n");
+    let mut stderr = std::io::stderr();
+    let _ = writeln!(stderr, "\n[Suspending TUI for tunnel setup...]\n");
     tui::restore()?;
 
     // Spawn sudo codex-tunnel
@@ -392,23 +393,24 @@ async fn spawn_tunnel_with_suspend(
 
     if json_line.is_empty() {
         // Check if process exited
-        if let Ok(Some(status)) = child.try_wait() {
-            if !status.success() {
-                return Err(color_eyre::eyre::eyre!(
-                    "codex-tunnel exited with status: {}",
-                    status
-                ));
-            }
+        if let Ok(Some(status)) = child.try_wait()
+            && !status.success()
+        {
+            return Err(color_eyre::eyre::eyre!(
+                "codex-tunnel exited with status: {}",
+                status
+            ));
         }
         return Err(color_eyre::eyre::eyre!(
             "No configuration received from codex-tunnel"
         ));
     }
 
-    let config: TunnelConfig = serde_json::from_str(&json_line)
-        .map_err(|e| color_eyre::eyre::eyre!("Failed to parse tunnel config: {}\nJSON: {}", e, json_line))?;
+    let config: TunnelConfig = serde_json::from_str(&json_line).map_err(|e| {
+        color_eyre::eyre::eyre!("Failed to parse tunnel config: {}\nJSON: {}", e, json_line)
+    })?;
 
-    eprintln!("\n[Resuming TUI...]\n");
+    let _ = writeln!(stderr, "\n[Resuming TUI...]\n");
 
     Ok(config)
 }
@@ -416,12 +418,12 @@ async fn spawn_tunnel_with_suspend(
 /// Find the codex-tunnel binary
 fn find_tunnel_binary() -> Result<PathBuf> {
     // Try same directory as current executable
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(dir) = current_exe.parent() {
-            let tunnel_path = dir.join("codex-tunnel");
-            if tunnel_path.exists() {
-                return Ok(tunnel_path);
-            }
+    if let Ok(current_exe) = std::env::current_exe()
+        && let Some(dir) = current_exe.parent()
+    {
+        let tunnel_path = dir.join("codex-tunnel");
+        if tunnel_path.exists() {
+            return Ok(tunnel_path);
         }
     }
 

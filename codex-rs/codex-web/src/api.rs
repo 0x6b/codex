@@ -1,12 +1,12 @@
 //! REST API endpoints for Codex web interface
 
-use axum::{
-    extract::{Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    Json,
-};
-use serde::{Deserialize, Serialize};
+use axum::Json;
+use axum::extract::Query;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use serde::Deserialize;
+use serde::Serialize;
 use std::sync::Arc;
 
 use crate::events::ServerEvent;

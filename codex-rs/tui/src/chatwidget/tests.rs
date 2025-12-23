@@ -408,6 +408,8 @@ async fn make_chatwidget_manual(
         feedback: codex_feedback::CodexFeedback::new(),
         current_rollout_path: None,
         external_editor_state: ExternalEditorState::Closed,
+        last_local_submission: None,
+        serve_session: None,
     };
     (widget, rx, op_rx)
 }

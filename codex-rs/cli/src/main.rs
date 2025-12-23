@@ -506,7 +506,10 @@ async fn cli_main(codex_linux_sandbox_exe: Option<PathBuf>) -> anyhow::Result<()
             codex_exec::run_main(exec_cli, codex_linux_sandbox_exe).await?;
         }
         Some(Subcommand::Serve(mut serve_cli)) => {
-            prepend_config_flags(&mut serve_cli.config_overrides, root_config_overrides.clone());
+            prepend_config_flags(
+                &mut serve_cli.config_overrides,
+                root_config_overrides.clone(),
+            );
             serve::run_serve(serve_cli).await?;
         }
         Some(Subcommand::McpServer) => {

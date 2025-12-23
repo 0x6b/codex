@@ -23,7 +23,8 @@
 //! - Restricts peer to single IP (10.100.0.2/32)
 //! - Drops privileges after tunnel setup (Linux)
 
-use clap::{Parser, Subcommand};
+use clap::Parser;
+use clap::Subcommand;
 use serde::Serialize;
 
 mod config;
@@ -37,7 +38,8 @@ mod wireguard;
 use config::generate_client_config;
 use interface::configure_interface_by_name;
 use network::resolve_endpoint;
-use wireguard::{WireGuardConfig, WireGuardTunnel};
+use wireguard::WireGuardConfig;
+use wireguard::WireGuardTunnel;
 
 /// Codex Tunnel - Privileged WireGuard tunnel helper
 #[derive(Parser)]
@@ -118,7 +120,9 @@ async fn main() {
             endpoint,
             web_port,
         } => {
-            if let Err(e) = run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port).await {
+            if let Err(e) =
+                run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port).await
+            {
                 eprintln!("codex-tunnel: error: {e}");
                 std::process::exit(1);
             }
@@ -178,8 +182,11 @@ async fn run_tunnel(
     log::info!("Interface configured with {address}");
 
     // 4. Generate client config
-    let client_config =
-        generate_client_config(&wg_config, &server_endpoint, &wg_config.server_pubkey_base64());
+    let client_config = generate_client_config(
+        &wg_config,
+        &server_endpoint,
+        &wg_config.server_pubkey_base64(),
+    );
 
     // 5. Output configuration as JSON (if requested)
     if json {
@@ -192,8 +199,8 @@ async fn run_tunnel(
         };
 
         // JSON to stdout (single line) - only JSON goes to stdout
-        let config_json =
-            serde_json::to_string(&config).map_err(|e| format!("JSON serialization failed: {e}"))?;
+        let config_json = serde_json::to_string(&config)
+            .map_err(|e| format!("JSON serialization failed: {e}"))?;
         println!("{config_json}");
     }
 
@@ -206,7 +213,8 @@ async fn run_tunnel(
 
         // Web URL QR (for opening in browser after tunnel is connected)
         let web_url = format!("http://{wg_ip}:{web_port}");
-        if let Err(e) = qr::print_qr_code_with_header(&web_url, "Scan this QR code to open Web UI:") {
+        if let Err(e) = qr::print_qr_code_with_header(&web_url, "Scan this QR code to open Web UI:")
+        {
             log::warn!("Failed to print Web URL QR code: {e}");
         }
     }
@@ -278,7 +286,8 @@ async fn monitor_and_wait(tunnel: &WireGuardTunnel) {
 async fn shutdown_signal() {
     #[cfg(unix)]
     {
-        use tokio::signal::unix::{SignalKind, signal};
+        use tokio::signal::unix::SignalKind;
+        use tokio::signal::unix::signal;
 
         let sigterm = signal(SignalKind::terminate());
         let sigint = signal(SignalKind::interrupt());

@@ -4,15 +4,18 @@
 
 use std::net::IpAddr;
 
-use gotatun::device::api::{ApiClient, ApiServer};
-use gotatun::device::peer::AllowedIP;
-use gotatun::device::{DeviceConfig, DeviceHandle};
 #[cfg(not(target_os = "macos"))]
 use gotatun::device::DefaultDeviceTransports;
+use gotatun::device::DeviceConfig;
+use gotatun::device::DeviceHandle;
+use gotatun::device::api::ApiClient;
+use gotatun::device::api::ApiServer;
+use gotatun::device::peer::AllowedIP;
 #[cfg(not(target_os = "macos"))]
 use gotatun::tun::tun_async_device::TunDevice;
 use gotatun::udp::socket::UdpSocketFactory;
-use gotatun::x25519::{PublicKey, StaticSecret};
+use gotatun::x25519::PublicKey;
+use gotatun::x25519::StaticSecret;
 use tun::AbstractDevice;
 
 #[cfg(target_os = "macos")]
@@ -191,9 +194,7 @@ impl WireGuardTunnel {
 
         let listen_port = config.listen_port;
         let server_pubkey = config.server_pubkey_base64();
-        log::info!(
-            "WireGuard configured: port={listen_port}, pubkey={server_pubkey}"
-        );
+        log::info!("WireGuard configured: port={listen_port}, pubkey={server_pubkey}");
 
         // 6. Add the client peer with restricted AllowedIPs
         let allowed_ip = AllowedIP {
@@ -212,7 +213,9 @@ impl WireGuardTunnel {
             .replace_allowed_ips()
             .build();
 
-        let set_cmd = gotatun::device::api::command::Set::builder().build().peer(set_peer);
+        let set_cmd = gotatun::device::api::command::Set::builder()
+            .build()
+            .peer(set_peer);
 
         let response = api_client
             .send(set_cmd)

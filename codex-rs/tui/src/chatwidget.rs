@@ -85,7 +85,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 use tracing::debug;
 
-use codex_serve::{ServeSession, ServeConfig};
+use codex_serve::ServeConfig;
+use codex_serve::ServeSession;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
@@ -2020,9 +2021,10 @@ impl ChatWidget {
 
         // Broadcast event to web clients if serve session is running
         if let Some(ref session) = self.serve_session {
-            let session_id = self.conversation_id
+            let session_id = self
+                .conversation_id
                 .as_ref()
-                .map(|id| id.to_string())
+                .map(ToString::to_string)
                 .unwrap_or_else(|| "unknown".to_string());
 
             session.broadcast_event(&msg, &session_id);
@@ -3318,10 +3320,7 @@ impl ChatWidget {
     /// Show the serve mode picker (local vs tunnel)
     fn show_serve_mode_picker(&mut self) {
         if self.serve_session.is_some() {
-            self.add_info_message(
-                "Web server is already running.".to_string(),
-                None,
-            );
+            self.add_info_message("Web server is already running.".to_string(), None);
             return;
         }
 
@@ -3362,12 +3361,9 @@ impl ChatWidget {
 
     /// Called when tunnel started successfully
     pub(crate) fn on_tunnel_started(&mut self, wg_ip: String, web_url: String) {
-        let addr = format!("{}:8080", wg_ip);
+        let addr = format!("{wg_ip}:8080");
         self.start_web_server_with_addr(&addr, false);
-        self.add_info_message(
-            format!("Tunnel ready! Web UI: {web_url}"),
-            None,
-        );
+        self.add_info_message(format!("Tunnel ready! Web UI: {web_url}"), None);
     }
 
     /// Called when serve session has successfully started
@@ -3386,21 +3382,21 @@ impl ChatWidget {
     /// Start the web server with a specific address
     fn start_web_server_with_addr(&mut self, addr: &str, is_local: bool) {
         if self.serve_session.is_some() {
-            self.add_info_message(
-                "Web server is already running.".to_string(),
-                None,
-            );
+            self.add_info_message("Web server is already running.".to_string(), None);
             return;
         }
 
         // Get session info
-        let session_id = self.conversation_id
+        let session_id = self
+            .conversation_id
             .as_ref()
-            .map(|id| id.to_string())
+            .map(ToString::to_string)
             .unwrap_or_else(|| "unknown".to_string());
         let workspace = self.config.cwd.display().to_string();
 
-        let addr: std::net::SocketAddr = addr.parse().unwrap_or_else(|_| "127.0.0.1:8080".parse().unwrap());
+        let addr: std::net::SocketAddr = addr
+            .parse()
+            .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 8080)));
 
         // Create serve configuration
         let config = if is_local {
@@ -3448,10 +3444,7 @@ impl ChatWidget {
             self.add_info_message("Web server stopped.".to_string(), None);
             self.frame_requester.schedule_frame();
         } else {
-            self.add_info_message(
-                "No web server is running.".to_string(),
-                None,
-            );
+            self.add_info_message("No web server is running.".to_string(), None);
         }
     }
 

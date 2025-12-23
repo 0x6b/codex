@@ -1,12 +1,17 @@
 //! Serve session orchestration and lifecycle management
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use tokio::task::JoinHandle;
 use codex_protocol::protocol::EventMsg;
-use codex_web::{WebServer, WebServerConfig, WebSocketState, map_event_msg};
+use codex_web::WebServer;
+use codex_web::WebServerConfig;
+use codex_web::WebSocketState;
+use codex_web::map_event_msg;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use tokio::task::JoinHandle;
 
-use crate::config::{ServeConfig, ServeError};
+use crate::config::ServeConfig;
+use crate::config::ServeError;
 
 /// A running serve session that manages the web server lifecycle
 /// and event broadcasting to connected clients
@@ -59,9 +64,7 @@ impl ServeSession {
         )
         .await?;
 
-        let bound_addr = server
-            .local_addr()
-            .unwrap_or(config.bind_addr);
+        let bound_addr = server.local_addr().unwrap_or(config.bind_addr);
 
         tracing::info!("Web server bound to {}", bound_addr);
 
@@ -149,8 +152,10 @@ impl std::fmt::Debug for ServeSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use codex_protocol::protocol::Op;
+    use std::net::IpAddr;
+    use std::net::Ipv4Addr;
+    use std::net::SocketAddr;
     use tokio::sync::mpsc;
 
     /// Test that ServeSession can be started with local configuration
@@ -166,7 +171,11 @@ mod tests {
         );
 
         let session = ServeSession::start(config).await;
-        assert!(session.is_ok(), "Failed to start serve session: {:?}", session.err());
+        assert!(
+            session.is_ok(),
+            "Failed to start serve session: {:?}",
+            session.err()
+        );
 
         let session = session.unwrap();
         assert!(session.is_running(), "Server should be running after start");
@@ -188,7 +197,9 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
         assert!(session.is_running());
 
         // Stop the session
@@ -210,7 +221,9 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
 
         // Should be running immediately after start
         assert!(session.is_running());
@@ -230,7 +243,9 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
 
         // Bound address should have localhost IP
         let addr = session.bound_addr();
@@ -253,7 +268,9 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
 
         // Should be able to get ws_state
         let ws_state = session.ws_state();
@@ -275,10 +292,13 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
 
         // Create a test event using the EventMsg enum
-        use codex_protocol::protocol::{EventMsg, UserMessageEvent};
+        use codex_protocol::protocol::EventMsg;
+        use codex_protocol::protocol::UserMessageEvent;
         let event = EventMsg::UserMessage(UserMessageEvent {
             message: "Test message".to_string(),
             images: None,
@@ -309,7 +329,7 @@ mod tests {
 
         // This will fail because tunnel mode doesn't allow localhost without the flag
         // That's the expected behavior - we're testing the config constructor exists
-        assert_eq!(config.allow_localhost, false);
+        assert!(!config.allow_localhost);
     }
 
     /// Test ServeSession Debug implementation
@@ -324,10 +344,12 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
 
         // Debug formatting should work
-        let debug_str = format!("{:?}", session);
+        let debug_str = format!("{session:?}");
         assert!(debug_str.contains("ServeSession"));
         assert!(debug_str.contains("bound_addr"));
         assert!(debug_str.contains("is_running"));
@@ -347,7 +369,9 @@ mod tests {
             op_tx,
         );
 
-        let session = ServeSession::start(config).await.expect("Failed to start session");
+        let session = ServeSession::start(config)
+            .await
+            .expect("Failed to start session");
         assert!(session.is_running());
 
         // Drop the session (simulates going out of scope)

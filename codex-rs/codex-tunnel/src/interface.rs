@@ -60,7 +60,15 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     // Configure interface with proper netmask
     // Use absolute path - sudo strips PATH
     let status = Command::new("/sbin/ifconfig")
-        .args([device_name, "inet", ip, client_ip, "netmask", &netmask, "up"])
+        .args([
+            device_name,
+            "inet",
+            ip,
+            client_ip,
+            "netmask",
+            &netmask,
+            "up",
+        ])
         .status()
         .map_err(|e| InterfaceError::CommandFailed(format!("ifconfig: {e}")))?;
 
@@ -74,9 +82,7 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     // Calculate network address from IP and CIDR
     let network = calculate_network(ip, cidr)?;
 
-    eprintln!(
-        "Adding route: route -n add -net {network}/{cidr} -interface {device_name}"
-    );
+    eprintln!("Adding route: route -n add -net {network}/{cidr} -interface {device_name}");
 
     // macOS route syntax: route -n add -net <network>/<cidr> -interface <dev>
     let output = Command::new("/sbin/route")
@@ -94,9 +100,7 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
     if !output.status.success() {
         let status = output.status;
         let stderr = String::from_utf8_lossy(&output.stderr);
-        eprintln!(
-            "Route command failed (status {status}): {stderr}"
-        );
+        eprintln!("Route command failed (status {status}): {stderr}");
 
         // Try alternative syntax without CIDR
         eprintln!(
@@ -119,9 +123,7 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
         if let Ok(o) = output2 {
             if !o.status.success() {
                 let stderr = String::from_utf8_lossy(&o.stderr);
-                eprintln!(
-                    "Alternative route also failed: {stderr}"
-                );
+                eprintln!("Alternative route also failed: {stderr}");
             } else {
                 eprintln!("Alternative route succeeded");
             }
@@ -135,18 +137,12 @@ fn configure_macos(device_name: &str, address: &str) -> Result<(), InterfaceErro
 
 /// Convert CIDR prefix length to dotted-decimal netmask
 fn cidr_to_netmask(cidr: u8) -> String {
-    let mask: u32 = if cidr == 0 {
-        0
-    } else {
-        !0u32 << (32 - cidr)
-    };
+    let mask: u32 = if cidr == 0 { 0 } else { !0u32 << (32 - cidr) };
     let octet1 = (mask >> 24) & 0xFF;
     let octet2 = (mask >> 16) & 0xFF;
     let octet3 = (mask >> 8) & 0xFF;
     let octet4 = mask & 0xFF;
-    format!(
-        "{octet1}.{octet2}.{octet3}.{octet4}"
-    )
+    format!("{octet1}.{octet2}.{octet3}.{octet4}")
 }
 
 /// Calculate network address from IP and CIDR
@@ -163,23 +159,19 @@ fn calculate_network(ip: &str, cidr: u8) -> Result<String, InterfaceError> {
         return Err(InterfaceError::InvalidAddress(ip.to_string()));
     }
 
-    let ip_u32 =
-        ((octets[0] as u32) << 24) | ((octets[1] as u32) << 16) | ((octets[2] as u32) << 8) | (octets[3] as u32);
+    let ip_u32 = ((octets[0] as u32) << 24)
+        | ((octets[1] as u32) << 16)
+        | ((octets[2] as u32) << 8)
+        | (octets[3] as u32);
 
-    let mask: u32 = if cidr == 0 {
-        0
-    } else {
-        !0u32 << (32 - cidr)
-    };
+    let mask: u32 = if cidr == 0 { 0 } else { !0u32 << (32 - cidr) };
     let network = ip_u32 & mask;
     let octet1 = (network >> 24) & 0xFF;
     let octet2 = (network >> 16) & 0xFF;
     let octet3 = (network >> 8) & 0xFF;
     let octet4 = network & 0xFF;
 
-    Ok(format!(
-        "{octet1}.{octet2}.{octet3}.{octet4}"
-    ))
+    Ok(format!("{octet1}.{octet2}.{octet3}.{octet4}"))
 }
 
 #[cfg(target_os = "linux")]

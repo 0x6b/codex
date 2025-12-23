@@ -4,7 +4,8 @@
 //! They represent observable actions during Codex execution.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 use ts_rs::TS;
 
 /// Event envelope with metadata for ordering and identification
@@ -24,7 +25,8 @@ pub struct EventEnvelope {
 impl EventEnvelope {
     /// Create a new event envelope with the given payload
     pub fn new(seq: u64, session_id: String, payload: Event) -> Self {
-        use std::time::{SystemTime, UNIX_EPOCH};
+        use std::time::SystemTime;
+        use std::time::UNIX_EPOCH;
 
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -372,7 +374,10 @@ mod tests {
         let params = RedactedParams::bash_command(&command, 5);
 
         assert_eq!(params.summary, "ls -la");
-        assert_eq!(params.command_preview, Some(vec!["ls".to_string(), "-la".to_string()]));
+        assert_eq!(
+            params.command_preview,
+            Some(vec!["ls".to_string(), "-la".to_string()])
+        );
         assert!(params.file_path.is_none());
     }
 
@@ -391,7 +396,11 @@ mod tests {
         assert_eq!(params.summary, "cargo test --verbose ...");
         assert_eq!(
             params.command_preview,
-            Some(vec!["cargo".to_string(), "test".to_string(), "--verbose".to_string()])
+            Some(vec![
+                "cargo".to_string(),
+                "test".to_string(),
+                "--verbose".to_string()
+            ])
         );
         assert!(params.file_path.is_none());
     }
@@ -432,7 +441,8 @@ mod tests {
         let envelope = EventEnvelope::new(42, "sess456".to_string(), event);
 
         let json = serde_json::to_string(&envelope).expect("Failed to serialize envelope");
-        let deserialized: EventEnvelope = serde_json::from_str(&json).expect("Failed to deserialize envelope");
+        let deserialized: EventEnvelope =
+            serde_json::from_str(&json).expect("Failed to deserialize envelope");
 
         assert_eq!(envelope.seq, deserialized.seq);
         assert_eq!(envelope.session_id, deserialized.session_id);
@@ -440,7 +450,7 @@ mod tests {
 
         // Verify both are ResponseComplete
         match (&envelope.payload, &deserialized.payload) {
-            (Event::ResponseComplete, Event::ResponseComplete) => {},
+            (Event::ResponseComplete, Event::ResponseComplete) => {}
             _ => panic!("Expected ResponseComplete events"),
         }
     }

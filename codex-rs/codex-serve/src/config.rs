@@ -1,9 +1,9 @@
 //! Configuration and error types for the serve session
 
-use std::net::SocketAddr;
 use codex_protocol::protocol::Op;
-use tokio::sync::mpsc;
+use std::net::SocketAddr;
 use thiserror::Error;
+use tokio::sync::mpsc;
 
 /// Configuration for starting a serve session
 #[derive(Debug, Clone)]

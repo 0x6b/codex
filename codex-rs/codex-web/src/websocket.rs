@@ -3,18 +3,21 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::{
-    extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
-    },
-    response::IntoResponse,
-};
-use codex_protocol::client_message::{ClientMessage, ClientMessageResponse};
-use codex_protocol::protocol::{Op, ReviewDecision};
+use axum::extract::State;
+use axum::extract::ws::Message;
+use axum::extract::ws::WebSocket;
+use axum::extract::ws::WebSocketUpgrade;
+use axum::response::IntoResponse;
+use codex_protocol::client_message::ClientMessage;
+use codex_protocol::client_message::ClientMessageResponse;
+use codex_protocol::protocol::Op;
+use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::user_input::UserInput;
-use futures::{SinkExt, StreamExt};
-use tokio::sync::{broadcast, mpsc, RwLock};
+use futures::SinkExt;
+use futures::StreamExt;
+use tokio::sync::RwLock;
+use tokio::sync::broadcast;
+use tokio::sync::mpsc;
 
 use crate::events::ServerEvent;
 
@@ -198,7 +201,12 @@ async fn handle_client_message(
             log::debug!("Received approval for tool call: {tool_call_id}");
 
             // Look up the pending approval to determine the type
-            let pending = state.pending_approvals.read().await.get(&tool_call_id).cloned();
+            let pending = state
+                .pending_approvals
+                .read()
+                .await
+                .get(&tool_call_id)
+                .cloned();
 
             if let Some(approval) = pending {
                 let op = match approval.approval_type {
@@ -233,7 +241,12 @@ async fn handle_client_message(
             log::debug!("Received rejection for tool call: {tool_call_id} (reason: {reason:?})");
 
             // Look up the pending approval to determine the type
-            let pending = state.pending_approvals.read().await.get(&tool_call_id).cloned();
+            let pending = state
+                .pending_approvals
+                .read()
+                .await
+                .get(&tool_call_id)
+                .cloned();
 
             if let Some(approval) = pending {
                 let op = match approval.approval_type {

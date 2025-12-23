@@ -3,7 +3,8 @@
 //! These are messages sent from remote clients (phone, tablet) to the Codex server.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 use ts_rs::TS;
 
 /// Messages sent from a remote client to the Codex server

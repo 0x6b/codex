@@ -3,20 +3,27 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::body::Body;
-use axum::http::{header, Response, StatusCode};
-use axum::response::IntoResponse;
-use axum::routing::{get, post};
 use axum::Router;
-use include_dir::{Dir, include_dir};
+use axum::body::Body;
+use axum::http::Response;
+use axum::http::StatusCode;
+use axum::http::header;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::routing::post;
+use include_dir::Dir;
+use include_dir::include_dir;
 use tokio::net::TcpListener;
 
 use codex_protocol::protocol::Op;
 use tokio::sync::mpsc;
 
-use crate::api::{self, AppState};
-use crate::websocket::{ws_handler, WebSocketState};
-use crate::{WebServerConfig, WebServerError};
+use crate::WebServerConfig;
+use crate::WebServerError;
+use crate::api::AppState;
+use crate::api::{self};
+use crate::websocket::WebSocketState;
+use crate::websocket::ws_handler;
 
 /// Embedded static files
 static STATIC_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
@@ -54,7 +61,10 @@ impl WebServer {
         let ws_state = Arc::new(WebSocketState::new());
         let app_state = Arc::new(AppState::new(session_id, workspace));
 
-        log::info!("Web server bound to {bind_addr}", bind_addr = config.bind_addr);
+        log::info!(
+            "Web server bound to {bind_addr}",
+            bind_addr = config.bind_addr
+        );
 
         Ok(Self {
             config,
@@ -292,7 +302,9 @@ fn not_found() -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::net::IpAddr;
+    use std::net::Ipv4Addr;
+    use std::net::Ipv6Addr;
 
     // Tests for is_private_ip()
     mod is_private_ip_tests {
@@ -317,7 +329,9 @@ mod tests {
         fn test_private_192_network() {
             // 192.168.0.0/16 range
             assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1))));
-            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(192, 168, 255, 254))));
+            assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(
+                192, 168, 255, 254
+            ))));
         }
 
         #[test]
@@ -337,7 +351,9 @@ mod tests {
         #[test]
         fn test_ipv6_not_private() {
             // IPv6 addresses are not handled (returns false)
-            assert!(!is_private_ip(&IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))));
+            assert!(!is_private_ip(&IpAddr::V6(Ipv6Addr::new(
+                0xfe80, 0, 0, 0, 0, 0, 0, 1
+            ))));
             assert!(!is_private_ip(&IpAddr::V6(Ipv6Addr::LOCALHOST)));
         }
     }
@@ -349,10 +365,8 @@ mod tests {
         #[test]
         fn test_reject_unspecified_ipv4() {
             // 0.0.0.0 should always be rejected
-            let config = WebServerConfig::new(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                8080,
-            ));
+            let config =
+                WebServerConfig::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080));
             let result = validate_bind_address(&config);
             assert!(result.is_err());
             assert!(matches!(result, Err(WebServerError::InvalidBindAddress(_))));
@@ -365,10 +379,8 @@ mod tests {
         #[test]
         fn test_reject_unspecified_ipv6() {
             // :: should always be rejected
-            let config = WebServerConfig::new(SocketAddr::new(
-                IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                8080,
-            ));
+            let config =
+                WebServerConfig::new(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 8080));
             let result = validate_bind_address(&config);
             assert!(result.is_err());
             assert!(matches!(result, Err(WebServerError::InvalidBindAddress(_))));
@@ -377,10 +389,8 @@ mod tests {
         #[test]
         fn test_reject_loopback_without_flag() {
             // 127.0.0.1 should be rejected without allow_localhost
-            let config = WebServerConfig::new(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                8080,
-            ));
+            let config =
+                WebServerConfig::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080));
             let result = validate_bind_address(&config);
             assert!(result.is_err());
             assert!(matches!(result, Err(WebServerError::InvalidBindAddress(_))));
@@ -393,10 +403,8 @@ mod tests {
         #[test]
         fn test_allow_loopback_with_flag() {
             // 127.0.0.1 should be accepted with allow_localhost
-            let config = WebServerConfig::new_local(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                8080,
-            ));
+            let config =
+                WebServerConfig::new_local(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080));
             let result = validate_bind_address(&config);
             assert!(result.is_ok());
         }
@@ -404,10 +412,8 @@ mod tests {
         #[test]
         fn test_allow_loopback_ipv6_with_flag() {
             // ::1 should be accepted with allow_localhost
-            let config = WebServerConfig::new_local(SocketAddr::new(
-                IpAddr::V6(Ipv6Addr::LOCALHOST),
-                8080,
-            ));
+            let config =
+                WebServerConfig::new_local(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 8080));
             let result = validate_bind_address(&config);
             assert!(result.is_ok());
         }
@@ -449,10 +455,8 @@ mod tests {
         fn test_allow_public_ip_with_warning() {
             // Public IPs should be allowed but logged as a warning
             // (we can't test the log output here, just that it succeeds)
-            let config = WebServerConfig::new(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
-                8080,
-            ));
+            let config =
+                WebServerConfig::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 8080));
             let result = validate_bind_address(&config);
             assert!(result.is_ok());
         }
@@ -468,7 +472,8 @@ mod tests {
                 IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 0, // use port 0 for OS to assign
             ));
-            let result = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
+            let result =
+                WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
             assert!(result.is_err());
         }
 
@@ -478,7 +483,8 @@ mod tests {
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 0, // use port 0 for OS to assign
             ));
-            let result = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
+            let result =
+                WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
             assert!(result.is_ok());
 
             // Verify we can get the bound address
@@ -492,20 +498,17 @@ mod tests {
         async fn test_bind_succeeds_with_private_ip() {
             // Try to bind to 127.0.0.1 with allow_localhost for testing
             // (we can't test actual private IPs without network setup)
-            let config = WebServerConfig::new_local(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                0,
-            ));
-            let result = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
+            let config =
+                WebServerConfig::new_local(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0));
+            let result =
+                WebServer::bind(config, "test-session".to_string(), "/tmp".to_string()).await;
             assert!(result.is_ok());
         }
 
         #[tokio::test]
         async fn test_ws_state_accessible() {
-            let config = WebServerConfig::new_local(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                0,
-            ));
+            let config =
+                WebServerConfig::new_local(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0));
             let server = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string())
                 .await
                 .expect("Failed to create server");
@@ -517,10 +520,8 @@ mod tests {
 
         #[tokio::test]
         async fn test_app_state_accessible() {
-            let config = WebServerConfig::new_local(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                0,
-            ));
+            let config =
+                WebServerConfig::new_local(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0));
             let server = WebServer::bind(config, "test-session".to_string(), "/tmp".to_string())
                 .await
                 .expect("Failed to create server");
