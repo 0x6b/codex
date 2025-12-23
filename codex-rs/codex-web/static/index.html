@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Codex</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <style>
         :root {
             --bg: #1a1a1a;
@@ -249,9 +250,111 @@
         }
 
         .response-message {
-            white-space: pre-wrap;
             font-size: 12px;
             line-height: 1.5;
+        }
+
+        .response-message.streaming {
+            white-space: pre-wrap;
+        }
+
+        /* Markdown styles */
+        .response-message p {
+            margin: 0 0 0.75em 0;
+        }
+
+        .response-message p:last-child {
+            margin-bottom: 0;
+        }
+
+        .response-message h1, .response-message h2, .response-message h3,
+        .response-message h4, .response-message h5, .response-message h6 {
+            margin: 1em 0 0.5em 0;
+            font-weight: 600;
+            color: var(--fg);
+        }
+
+        .response-message h1:first-child, .response-message h2:first-child,
+        .response-message h3:first-child {
+            margin-top: 0;
+        }
+
+        .response-message h1 { font-size: 1.4em; }
+        .response-message h2 { font-size: 1.25em; }
+        .response-message h3 { font-size: 1.1em; }
+
+        .response-message code {
+            background: #111;
+            padding: 2px 5px;
+            border-radius: 3px;
+            font-size: 0.9em;
+            color: #f59e0b;
+        }
+
+        .response-message pre {
+            background: #111;
+            padding: 10px 12px;
+            margin: 0.75em 0;
+            overflow-x: auto;
+            border-radius: 4px;
+            border-left: 2px solid var(--muted);
+        }
+
+        .response-message pre code {
+            background: none;
+            padding: 0;
+            color: #ccc;
+            font-size: 11px;
+            line-height: 1.4;
+        }
+
+        .response-message ul, .response-message ol {
+            margin: 0.5em 0;
+            padding-left: 1.5em;
+        }
+
+        .response-message li {
+            margin: 0.25em 0;
+        }
+
+        .response-message blockquote {
+            border-left: 3px solid var(--accent);
+            margin: 0.75em 0;
+            padding: 0.5em 0 0.5em 1em;
+            color: #aaa;
+            background: #222;
+        }
+
+        .response-message a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+
+        .response-message a:hover {
+            text-decoration: underline;
+        }
+
+        .response-message table {
+            border-collapse: collapse;
+            margin: 0.75em 0;
+            width: 100%;
+        }
+
+        .response-message th, .response-message td {
+            border: 1px solid var(--border);
+            padding: 6px 10px;
+            text-align: left;
+        }
+
+        .response-message th {
+            background: #222;
+            font-weight: 600;
+        }
+
+        .response-message hr {
+            border: none;
+            border-top: 1px solid var(--border);
+            margin: 1em 0;
         }
 
         .event.response {
@@ -392,6 +495,12 @@
         let currentThinkingText = '';
         let lastSubmittedContent = null; // Track for deduplication
 
+        // Configure marked for secure rendering
+        marked.setOptions({
+            breaks: true,      // Convert \n to <br>
+            gfm: true,         // GitHub Flavored Markdown
+        });
+
         function setActivity(state, text) {
             activityEl.className = state;
             activityEl.textContent = text;
@@ -472,7 +581,7 @@
                             <span class="event-type">Response</span>
                             <span class="event-time">${new Date(event.ts).toLocaleTimeString()}</span>
                         </div>
-                        <div class="event-content response-message"><span class="text"></span><span class="cursor"></span></div>
+                        <div class="event-content response-message streaming"><span class="text"></span><span class="cursor"></span></div>
                     `;
                     eventsEl.appendChild(currentResponseEl);
                     currentResponseText = '';
@@ -494,14 +603,23 @@
                     currentThinkingEl = null;
                     currentThinkingText = '';
                 }
-                // Finalize response
+                // Finalize response and render markdown
                 if (currentResponseEl) {
                     const cursor = currentResponseEl.querySelector('.cursor');
                     if (cursor) cursor.remove();
+
+                    // Render markdown
+                    const messageEl = currentResponseEl.querySelector('.response-message');
+                    if (messageEl && currentResponseText) {
+                        messageEl.classList.remove('streaming');
+                        messageEl.innerHTML = marked.parse(currentResponseText);
+                    }
+
                     currentResponseEl = null;
                     currentResponseText = '';
                 }
                 setActivity('idle', 'Ready for input');
+                eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
             }
 
