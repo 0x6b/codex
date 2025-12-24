@@ -4,7 +4,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_web::WebServer;
 use codex_web::WebServerConfig;
 use codex_web::WebSocketState;
-use codex_web::map_event_msg;
+use codex_web::wrap_event_msg;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -101,16 +101,14 @@ impl ServeSession {
     /// Broadcast a Codex event to all connected web clients
     ///
     /// This will:
-    /// - Map the EventMsg to a web-compatible event envelope
+    /// - Wrap the EventMsg in an envelope with metadata
     /// - Assign a sequence number
     /// - Broadcast to all connected WebSocket clients
     pub fn broadcast_event(&self, msg: &EventMsg, session_id: &str) {
         let mut seq = self.event_seq.load(Ordering::Relaxed);
-
-        if let Some(envelope) = map_event_msg(msg, session_id, &mut seq) {
-            self.event_seq.store(seq, Ordering::Relaxed);
-            self.ws_state.broadcast(envelope);
-        }
+        let envelope = wrap_event_msg(msg, session_id, &mut seq);
+        self.event_seq.store(seq, Ordering::Relaxed);
+        self.ws_state.broadcast(envelope);
     }
 
     /// Stop the serve session

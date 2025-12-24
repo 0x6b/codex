@@ -77,7 +77,7 @@ impl WebSocketState {
 
     /// Broadcast an event to all connected clients
     pub fn broadcast(&self, event: ServerEvent) {
-        log::debug!("Broadcasting event: {:?}", &event.payload);
+        log::debug!("Broadcasting event: {:?}", &event.event);
         // Ignore send errors (no receivers)
         let _ = self.event_tx.send(event);
     }

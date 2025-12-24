@@ -51,11 +51,9 @@ mod websocket;
 
 pub use api::AppState;
 pub use api::EventLog;
-pub use event_mapper::map_event_msg;
-pub use events::Event;
-pub use events::EventEnvelope;
-pub use events::RedactedParams;
+pub use event_mapper::wrap_event_msg;
 pub use events::ServerEvent;
+pub use events::WebEventEnvelope;
 pub use server::WebServer;
 pub use websocket::ApprovalType;
 pub use websocket::PendingApproval;

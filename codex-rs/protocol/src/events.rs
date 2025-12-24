@@ -10,6 +10,45 @@ use ts_rs::TS;
 
 use crate::approvals::ExecPolicyAmendment;
 
+/// Tool type for structured rendering in UI
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolType {
+    /// Shell command execution
+    Shell,
+    /// File search (grep, rg, find)
+    Search,
+    /// Directory listing
+    List,
+    /// File read operation
+    Read,
+    /// File edit/patch operation
+    Edit,
+    /// Build command (cargo, npm, etc.)
+    Build,
+    /// Version control (git)
+    Git,
+    /// Other/unknown tool
+    Other,
+}
+
+impl Default for ToolType {
+    fn default() -> Self {
+        Self::Other
+    }
+}
+
+/// Summary of a file change for edit operations
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS)]
+pub struct FileChangeSummary {
+    /// File path (relative if possible)
+    pub path: String,
+    /// Number of lines added
+    pub lines_added: u32,
+    /// Number of lines removed
+    pub lines_removed: u32,
+}
+
 /// Event envelope with metadata for ordering and identification
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS)]
 pub struct EventEnvelope {
@@ -101,10 +140,15 @@ pub enum Event {
     ToolCallStarted {
         /// Tool call identifier
         call_id: String,
+        /// Tool type for structured rendering
+        tool_type: ToolType,
+        /// Human-readable label (e.g., "Search", "Edit", "List")
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
         /// Tool name (e.g., "bash", "apply_patch")
         #[serde(skip_serializing_if = "Option::is_none")]
         tool_name: Option<String>,
-        /// Command being executed (for bash)
+        /// Command being executed (for bash) - cleaned, no shell wrapper
         #[serde(skip_serializing_if = "Option::is_none")]
         command: Option<String>,
     },
@@ -113,6 +157,8 @@ pub enum Event {
     ToolCallCompleted {
         /// Tool call identifier
         call_id: String,
+        /// Tool type for structured rendering
+        tool_type: ToolType,
         /// Whether execution succeeded
         success: bool,
         /// Brief summary of result (truncated if large)
@@ -124,6 +170,9 @@ pub enum Event {
         /// Command output (truncated)
         #[serde(skip_serializing_if = "Option::is_none")]
         output: Option<String>,
+        /// File changes for edit operations
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file_changes: Option<Vec<FileChangeSummary>>,
     },
 
     /// File was read
@@ -294,6 +343,8 @@ mod tests {
     fn test_event_tool_call_started_roundtrip() {
         assert_roundtrip(Event::ToolCallStarted {
             call_id: "call123".to_string(),
+            tool_type: ToolType::Build,
+            label: Some("npm".to_string()),
             tool_name: Some("bash".to_string()),
             command: Some("npm install".to_string()),
         });
@@ -303,10 +354,12 @@ mod tests {
     fn test_event_tool_call_completed_roundtrip() {
         assert_roundtrip(Event::ToolCallCompleted {
             call_id: "call123".to_string(),
+            tool_type: ToolType::Build,
             success: true,
             result_summary: Some("Command executed successfully".to_string()),
             exit_code: Some(0),
             output: Some("Package installed".to_string()),
+            file_changes: None,
         });
     }
 

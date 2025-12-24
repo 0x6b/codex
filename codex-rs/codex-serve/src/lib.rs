@@ -49,6 +49,5 @@ pub use config::ServeError;
 pub use session::ServeSession;
 
 // Re-export commonly used types from codex-web for convenience
-pub use codex_web::Event;
-pub use codex_web::EventEnvelope;
+pub use codex_web::WebEventEnvelope;
 pub use codex_web::WebSocketState;

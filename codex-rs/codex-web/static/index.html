@@ -7,18 +7,19 @@
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <style>
         :root {
-            --bg: #1e1e2e;
-            --fg: #cdd6f4;
-            --user: #89b4fa;
-            --response: #a6adc8;
-            --muted: #585b70;
-            --border: #313244;
-            --surface: #181825;
-            --green: #a6e3a1;
-            --yellow: #f9e2af;
-            --red: #f38ba8;
-            --purple: #cba6f7;
-            --cyan: #94e2d5;
+            /* Terminal-like dark theme */
+            --bg: #1a1a1a;
+            --fg: #d4d4d4;
+            --dim: #6e6e6e;
+            --surface: #252525;
+            --border: #3a3a3a;
+            /* Semantic colors matching terminal ANSI */
+            --green: #4ec9b0;
+            --red: #f14c4c;
+            --yellow: #cca700;
+            --cyan: #3dc9b0;
+            --blue: #569cd6;
+            --magenta: #c586c0;
         }
 
         * {
@@ -35,8 +36,8 @@
             display: flex;
             flex-direction: column;
             overflow: hidden;
-            font-size: 14px;
-            line-height: 1.5;
+            font-size: 18px;
+            line-height: 1.4;
         }
 
         #status-bar {
@@ -44,118 +45,103 @@
             background: var(--surface);
             border-bottom: 1px solid var(--border);
             font-size: 12px;
-            color: var(--muted);
+            color: var(--dim);
             display: flex;
             justify-content: space-between;
         }
 
-        #status.connected {
-            color: var(--green);
-        }
-
-        #activity.working {
-            color: var(--yellow);
-        }
+        #status.connected { color: var(--green); }
+        #activity.working { color: var(--yellow); }
 
         #events {
             flex: 1;
             overflow-y: auto;
-            padding: 12px;
+            padding: 8px 12px;
             -webkit-overflow-scrolling: touch;
         }
 
-        /* TUI-style messages */
+        /* Message container */
         .msg {
-            margin: 8px 0;
+            margin: 4px 0;
             white-space: pre-wrap;
             word-break: break-word;
         }
 
-        .msg-header {
+        /* Prefix + content on same line, TUI style */
+        .msg-line {
             display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 4px;
+            align-items: flex-start;
         }
 
         .msg-prefix {
             flex-shrink: 0;
-            font-weight: bold;
+            width: 2ch;
+            color: var(--dim);
         }
 
         .msg-content {
-            padding-left: 20px;
+            flex: 1;
+            min-width: 0;
         }
 
-        /* User input: > prefix, blue */
+        /* User message: > prefix */
         .msg.user .msg-prefix {
-            color: var(--user);
-        }
-
-        .msg.user .msg-content {
-            color: var(--user);
-            padding-left: 0;
-        }
-
-        /* Response: bullet prefix, gray */
-        .msg.response .msg-prefix {
-            color: var(--response);
-        }
-
-        .msg.response .msg-content {
-            color: var(--response);
-        }
-
-        /* Thinking: italic, purple */
-        .msg.thinking {
-            color: var(--purple);
-            font-style: italic;
-        }
-
-        .msg.thinking .msg-prefix {
-            color: var(--purple);
-        }
-
-        /* Tool calls */
-        .msg.tool .msg-header {
-            color: var(--yellow);
-        }
-
-        .msg.tool .tool-name {
-            color: var(--yellow);
+            color: var(--dim);
             font-weight: bold;
         }
 
-        .msg.tool .tool-summary {
-            color: var(--muted);
-            margin-left: 8px;
+        .msg.user .msg-content {
+            color: var(--fg);
         }
 
-        .msg.tool.success .msg-prefix {
-            color: var(--green);
+        /* Agent response: bullet prefix */
+        .msg.response .msg-prefix {
+            color: var(--dim);
         }
 
-        .msg.tool.failed .msg-prefix {
-            color: var(--red);
+        .msg.response .msg-content {
+            color: var(--fg);
         }
 
-        .msg.tool.pending .msg-prefix {
-            color: var(--yellow);
+        /* Thinking: dimmed italic */
+        .msg.thinking .msg-content {
+            color: var(--dim);
+            font-style: italic;
         }
 
-        /* Tool output */
+        /* Tool calls */
+        .msg.tool .tool-header {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .msg.tool .tool-name {
+            color: var(--cyan);
+        }
+
+        .msg.tool .tool-cmd {
+            color: var(--dim);
+            margin-left: 4px;
+        }
+
+        .msg.tool.success .msg-prefix { color: var(--green); }
+        .msg.tool.failed .msg-prefix { color: var(--red); }
+        .msg.tool.pending .msg-prefix { color: var(--dim); }
+
+        /* Tool output block */
         .tool-output {
+            margin: 4px 0 4px 2ch;
+            padding: 4px 8px;
             background: var(--surface);
             border-left: 2px solid var(--border);
-            padding: 8px 12px;
-            margin: 8px 0 8px 20px;
             font-size: 13px;
             max-height: 300px;
             overflow-y: auto;
         }
 
         .tool-output.collapsed {
-            max-height: 100px;
+            max-height: 80px;
             overflow: hidden;
             position: relative;
         }
@@ -166,54 +152,49 @@
             bottom: 0;
             left: 0;
             right: 0;
-            height: 40px;
+            height: 30px;
             background: linear-gradient(transparent, var(--surface));
+            pointer-events: none;
+        }
+
+        .tool-output pre {
+            margin: 0;
+            white-space: pre-wrap;
+            word-break: break-word;
         }
 
         .expand-btn {
-            color: var(--user);
+            color: var(--cyan);
             background: none;
             border: none;
             font-family: inherit;
             font-size: 12px;
             cursor: pointer;
-            padding: 4px 0;
-            margin-left: 20px;
+            padding: 2px 0;
+            margin-left: 2ch;
         }
 
-        /* Diff highlighting */
-        .diff-line {
-            display: block;
-        }
-
-        .diff-add {
-            color: var(--green);
-        }
-
-        .diff-remove {
-            color: var(--red);
-        }
-
-        .diff-header {
-            color: var(--cyan);
-            font-weight: bold;
-        }
-
-        .diff-linenum {
-            color: var(--muted);
-            margin-right: 8px;
+        /* Diff styling matching TUI */
+        .diff-line { display: block; }
+        .diff-gutter {
+            color: var(--dim);
             user-select: none;
+            display: inline-block;
+            text-align: right;
+            margin-right: 4px;
         }
+        .diff-add { color: var(--green); }
+        .diff-del { color: var(--red); }
+        .diff-hunk { color: var(--cyan); }
+        .diff-sep { color: var(--dim); }
 
         /* File paths */
-        .file-path {
-            color: var(--cyan);
-        }
+        .file-path { color: var(--cyan); }
 
         /* Streaming cursor */
         .cursor {
             display: inline-block;
-            width: 7px;
+            width: 6px;
             height: 14px;
             background: var(--fg);
             animation: blink 1s step-end infinite;
@@ -226,14 +207,9 @@
             51%, 100% { opacity: 0; }
         }
 
-        /* Markdown in responses */
-        .msg.response .msg-content p {
-            margin: 0 0 0.5em 0;
-        }
-
-        .msg.response .msg-content p:last-child {
-            margin-bottom: 0;
-        }
+        /* Markdown styling */
+        .msg.response .msg-content p { margin: 0 0 0.5em 0; }
+        .msg.response .msg-content p:last-child { margin-bottom: 0; }
 
         .msg.response .msg-content code {
             background: var(--surface);
@@ -244,8 +220,8 @@
 
         .msg.response .msg-content pre {
             background: var(--surface);
-            padding: 8px 12px;
-            margin: 8px 0;
+            padding: 8px;
+            margin: 4px 0;
             overflow-x: auto;
             border-left: 2px solid var(--border);
         }
@@ -262,33 +238,17 @@
             padding-left: 1.5em;
         }
 
-        .msg.response .msg-content li {
-            margin: 2px 0;
-        }
-
-        .msg.response .msg-content a {
-            color: var(--user);
-        }
-
+        .msg.response .msg-content a { color: var(--cyan); text-decoration: underline; }
         .msg.response .msg-content blockquote {
-            border-left: 2px solid var(--user);
+            border-left: 2px solid var(--green);
             padding-left: 8px;
             margin: 4px 0;
-            color: var(--muted);
-        }
-
-        .msg.response .msg-content h1,
-        .msg.response .msg-content h2,
-        .msg.response .msg-content h3 {
-            font-size: 1em;
-            font-weight: 600;
-            margin: 8px 0 4px 0;
-            color: var(--fg);
+            color: var(--dim);
         }
 
         /* Input area */
         #input-area {
-            padding: 8px 12px;
+            padding: 8px 12px 24px;
             border-top: 1px solid var(--border);
             display: flex;
             align-items: center;
@@ -296,132 +256,67 @@
         }
 
         #input-area .prompt {
-            color: var(--user);
-            margin-right: 8px;
+            color: var(--dim);
+            margin-right: 4px;
             font-weight: bold;
+            width: 2ch;
         }
 
         #input-area input {
             flex: 1;
-            padding: 8px 0;
+            padding: 6px 0;
             border: none;
             background: transparent;
-            color: var(--user);
-            font-size: 14px;
+            color: var(--fg);
+            font-size: inherit;
             font-family: inherit;
             outline: none;
         }
 
-        #input-area input::placeholder {
-            color: var(--muted);
-        }
-
-        #input-area button {
-            display: none;
-        }
+        #input-area input::placeholder { color: var(--dim); }
+        #input-area button { display: none; }
 
         /* Approval buttons */
         .approval-buttons {
             display: flex;
             flex-wrap: wrap;
             gap: 8px;
-            margin: 8px 0 8px 20px;
+            margin: 8px 0 8px 2ch;
         }
 
         .approval-buttons button {
-            padding: 6px 16px;
+            padding: 4px 12px;
             border: 1px solid;
             background: transparent;
             font-family: inherit;
-            font-size: 13px;
+            font-size: 12px;
             cursor: pointer;
-            white-space: nowrap;
+            border-radius: 3px;
             touch-action: manipulation;
-            -webkit-tap-highlight-color: transparent;
-            border-radius: 4px;
         }
 
-        .btn-approve {
-            border-color: var(--green);
-            color: var(--green);
-        }
+        .btn-approve { border-color: var(--green); color: var(--green); }
+        .btn-approve:hover { background: var(--green); color: var(--bg); }
+        .btn-reject { border-color: var(--red); color: var(--red); }
+        .btn-reject:hover { background: var(--red); color: var(--bg); }
+        .btn-always { border-color: var(--cyan); color: var(--cyan); }
+        .btn-always:hover { background: var(--cyan); color: var(--bg); }
 
-        .btn-approve:hover, .btn-approve:active {
-            background: var(--green);
-            color: var(--bg);
-        }
-
-        .btn-reject {
-            border-color: var(--red);
-            color: var(--red);
-        }
-
-        .btn-reject:hover, .btn-reject:active {
-            background: var(--red);
-            color: var(--bg);
-        }
-
-        .btn-approve-always {
-            border-color: var(--user);
-            color: var(--user);
-        }
-
-        .btn-approve-always:hover, .btn-approve-always:active {
-            background: var(--user);
-            color: var(--bg);
-        }
-
-        .btn-abort {
-            border-color: var(--yellow);
-            color: var(--yellow);
-        }
-
-        .btn-abort:hover, .btn-abort:active {
-            background: var(--yellow);
-            color: var(--bg);
-        }
-
-        .amendment-info {
-            margin: 4px 0 0 20px;
-            color: var(--muted);
+        .approval-info {
+            margin: 2px 0 0 2ch;
+            color: var(--dim);
             font-size: 12px;
         }
 
-        /* Section header */
-        .section-header {
-            color: var(--muted);
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin: 16px 0 8px 0;
-            padding-bottom: 4px;
-            border-bottom: 1px solid var(--border);
+        /* Edit summary like TUI */
+        .edit-summary {
+            margin: 4px 0 4px 2ch;
         }
 
-        /* Edit display */
-        .edit-display {
-            margin: 8px 0 8px 20px;
-        }
-
-        .edit-file {
-            color: var(--cyan);
-            font-weight: bold;
-            margin-bottom: 4px;
-        }
-
-        .edit-stats {
-            color: var(--muted);
-            font-size: 12px;
-            margin-left: 8px;
-        }
-
-        .edit-stats .add {
-            color: var(--green);
-        }
-
-        .edit-stats .remove {
-            color: var(--red);
-        }
+        .edit-file { color: var(--cyan); }
+        .edit-stats { color: var(--dim); font-size: 12px; }
+        .edit-stats .add { color: var(--green); }
+        .edit-stats .del { color: var(--red); }
     </style>
 </head>
 <body>
@@ -453,10 +348,7 @@
         let currentThinkingText = '';
         let lastSubmittedContent = null;
 
-        marked.setOptions({
-            breaks: true,
-            gfm: true,
-        });
+        marked.setOptions({ breaks: true, gfm: true });
 
         function setActivity(text) {
             activityEl.textContent = text;
@@ -497,91 +389,155 @@
         function createMsg(type, prefix, content) {
             const el = document.createElement('div');
             el.className = `msg ${type}`;
-            el.innerHTML = `<div class="msg-header"><span class="msg-prefix">${prefix}</span></div><div class="msg-content">${content}</div>`;
+            el.innerHTML = `<div class="msg-line"><span class="msg-prefix">${prefix}</span><div class="msg-content">${content}</div></div>`;
             return el;
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
         }
 
         function formatDiff(text) {
             const lines = text.split('\n');
+            let maxLineNum = 0;
+
+            // First pass: find max line number for gutter width
+            lines.forEach(line => {
+                const match = line.match(/^(\d+)/);
+                if (match) maxLineNum = Math.max(maxLineNum, parseInt(match[1]));
+            });
+            const gutterWidth = Math.max(3, String(maxLineNum).length);
+
             return lines.map(line => {
+                // Unified diff format
+                if (line.startsWith('@@')) {
+                    return `<span class="diff-line diff-hunk">${escapeHtml(line)}</span>`;
+                }
                 if (line.startsWith('+') && !line.startsWith('+++')) {
                     return `<span class="diff-line diff-add">${escapeHtml(line)}</span>`;
-                } else if (line.startsWith('-') && !line.startsWith('---')) {
-                    return `<span class="diff-line diff-remove">${escapeHtml(line)}</span>`;
-                } else if (line.startsWith('@@')) {
-                    return `<span class="diff-line diff-header">${escapeHtml(line)}</span>`;
-                } else if (line.match(/^\d+[+-]?\s/)) {
-                    // Line number format like "37 -" or "37 +"
-                    const match = line.match(/^(\d+)([+-]?)\s*(.*)/);
-                    if (match) {
-                        const [, num, sign, rest] = match;
-                        const cls = sign === '+' ? 'diff-add' : sign === '-' ? 'diff-remove' : '';
-                        return `<span class="diff-line ${cls}"><span class="diff-linenum">${num}</span>${sign} ${escapeHtml(rest)}</span>`;
-                    }
                 }
+                if (line.startsWith('-') && !line.startsWith('---')) {
+                    return `<span class="diff-line diff-del">${escapeHtml(line)}</span>`;
+                }
+
+                // TUI-style line number format: "42 +content" or "42 -content"
+                const match = line.match(/^(\d+)\s*([+-]?)\s?(.*)/);
+                if (match) {
+                    const [, num, sign, content] = match;
+                    const paddedNum = num.padStart(gutterWidth);
+                    const signChar = sign || ' ';
+                    const cls = sign === '+' ? 'diff-add' : sign === '-' ? 'diff-del' : '';
+                    return `<span class="diff-line ${cls}"><span class="diff-gutter">${paddedNum} </span>${signChar}${escapeHtml(content)}</span>`;
+                }
+
+                // Hunk separator
+                if (line.trim() === '⋮' || line.trim() === '...') {
+                    return `<span class="diff-line diff-sep">${' '.repeat(gutterWidth + 1)}⋮</span>`;
+                }
+
                 return `<span class="diff-line">${escapeHtml(line)}</span>`;
             }).join('\n');
+        }
+
+        // Format file changes like TUI: "Edited path/file.rs (+5 -3)"
+        function formatFileChanges(changes) {
+            if (!changes || changes.length === 0) return '';
+
+            if (changes.length === 1) {
+                const fc = changes[0];
+                const path = fc.path.split('/').pop() || fc.path; // Just filename
+                return `<span class="file-path">${escapeHtml(fc.path)}</span> <span class="edit-stats">(<span class="add">+${fc.lines_added}</span> <span class="del">-${fc.lines_removed}</span>)</span>`;
+            }
+
+            // Multiple files
+            const totalAdded = changes.reduce((sum, fc) => sum + fc.lines_added, 0);
+            const totalRemoved = changes.reduce((sum, fc) => sum + fc.lines_removed, 0);
+            return `${changes.length} files <span class="edit-stats">(<span class="add">+${totalAdded}</span> <span class="del">-${totalRemoved}</span>)</span>`;
         }
 
         function formatOutput(text, toolName) {
             if (!text) return '';
 
-            // Check if it looks like a diff
-            if (text.includes('\n+') || text.includes('\n-') || text.match(/^\d+[+-]/m)) {
+            // Detect diff-like content
+            if (text.includes('\n+') || text.includes('\n-') || text.match(/^\d+\s*[+-]/m)) {
                 return formatDiff(text);
             }
 
-            // Escape HTML first, then highlight file paths
+            // Escape and highlight file paths
             let escaped = escapeHtml(text);
-
-            // Highlight file paths (match common source file extensions)
             escaped = escaped.replace(/([\w\/\-\.]+\.(rs|ts|tsx|js|jsx|py|go|rb|html|css|json|md|yaml|yml|toml|sh|c|cpp|h|hpp))/g,
                 '<span class="file-path">$1</span>');
 
             return escaped;
         }
 
-        function renderEvent(event) {
-            // Thinking chunks
-            if (event.type === 'thinking_chunk') {
-                setActivity('thinking...');
-                if (!currentThinkingEl) {
-                    currentThinkingEl = createMsg('thinking', '●', '<span class="text"></span><span class="cursor"></span>');
-                    eventsEl.appendChild(currentThinkingEl);
-                    currentThinkingText = '';
+        // Format parsed_cmd for display (mirrors TUI logic)
+        function formatParsedCmd(parsed) {
+            if (!parsed || parsed.length === 0) return { label: 'Run', detail: '' };
+
+            const first = parsed[0];
+            const type = first.type;
+
+            if (type === 'Read') {
+                if (parsed.length === 1) {
+                    return { label: 'Read', detail: first.name || '' };
                 }
-                currentThinkingText += event.content;
-                currentThinkingEl.querySelector('.text').textContent = currentThinkingText;
-                eventsEl.scrollTop = eventsEl.scrollHeight;
+                const names = parsed.filter(p => p.type === 'Read').map(p => p.name);
+                if (names.length <= 3) {
+                    return { label: 'Read', detail: names.join(', ') };
+                }
+                return { label: 'Read', detail: `${names.length} files` };
+            }
+
+            if (type === 'ListFiles') {
+                return { label: 'List', detail: first.path || first.cmd || '' };
+            }
+
+            if (type === 'Search') {
+                let detail = '';
+                if (first.query && first.path) {
+                    detail = `${first.query} in ${first.path}`;
+                } else if (first.query) {
+                    detail = first.query;
+                } else {
+                    detail = first.cmd || '';
+                }
+                return { label: 'Search', detail };
+            }
+
+            // Unknown
+            return { label: 'Run', detail: first.cmd || '' };
+        }
+
+        function renderEvent(event) {
+            // EventMsg types use snake_case
+
+            // Agent reasoning delta - update activity but don't display
+            if (event.type === 'agent_reasoning_delta') {
+                setActivity('thinking...');
                 return;
             }
 
-            // Response chunks
-            if (event.type === 'response_chunk') {
-                if (currentThinkingEl) {
-                    currentThinkingEl.querySelector('.cursor')?.remove();
-                    currentThinkingEl = null;
-                    currentThinkingText = '';
-                }
+            // Agent message delta - streaming response
+            if (event.type === 'agent_message_delta') {
                 setActivity('responding...');
                 if (!currentResponseEl) {
-                    currentResponseEl = createMsg('response', '●', '<span class="text"></span><span class="cursor"></span>');
+                    currentResponseEl = createMsg('response', '•', '<span class="text"></span><span class="cursor"></span>');
                     eventsEl.appendChild(currentResponseEl);
                     currentResponseText = '';
                 }
-                currentResponseText += event.content;
-                currentResponseEl.querySelector('.text').textContent = currentResponseText;
+                currentResponseText += event.delta;
+                const contentEl = currentResponseEl.querySelector('.msg-content');
+                if (contentEl) {
+                    contentEl.innerHTML = marked.parse(currentResponseText) + '<span class="cursor"></span>';
+                }
                 eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
             }
 
-            // Response complete
-            if (event.type === 'response_complete') {
-                if (currentThinkingEl) {
-                    currentThinkingEl.querySelector('.cursor')?.remove();
-                    currentThinkingEl = null;
-                    currentThinkingText = '';
-                }
+            // Task complete
+            if (event.type === 'task_complete') {
                 if (currentResponseEl) {
                     currentResponseEl.querySelector('.cursor')?.remove();
                     const contentEl = currentResponseEl.querySelector('.msg-content');
@@ -596,33 +552,33 @@
                 return;
             }
 
-            // User input from TUI
-            if (event.type === 'user_input_submitted') {
-                if (lastSubmittedContent && event.content.trim() === lastSubmittedContent.trim()) {
+            // User message
+            if (event.type === 'user_message') {
+                if (lastSubmittedContent && event.message.trim() === lastSubmittedContent.trim()) {
                     lastSubmittedContent = null;
                     return;
                 }
-                const el = createMsg('user', '›', escapeHtml(event.content));
-                el.querySelector('.msg-content').style.paddingLeft = '0';
-                eventsEl.appendChild(el);
+                eventsEl.appendChild(createMsg('user', '›', escapeHtml(event.message)));
                 eventsEl.scrollTop = eventsEl.scrollHeight;
                 setActivity('thinking...');
                 return;
             }
 
-            // Tool events
-            if (event.type === 'tool_call_started') {
+            // Exec command begin
+            if (event.type === 'exec_command_begin') {
                 setActivity('running...');
-                const name = event.tool_name || 'tool';
-                const cmd = event.command || '';
+                const { label, detail } = formatParsedCmd(event.parsed_cmd);
+                const detailPreview = detail.length > 60 ? detail.slice(0, 57) + '...' : detail;
 
                 const el = document.createElement('div');
                 el.className = 'msg tool pending';
                 el.innerHTML = `
-                    <div class="msg-header">
-                        <span class="msg-prefix">○</span>
-                        <span class="tool-name">${escapeHtml(name)}</span>
-                        ${cmd ? `<span class="tool-summary">${escapeHtml(cmd.length > 60 ? cmd.slice(0, 60) + '...' : cmd)}</span>` : ''}
+                    <div class="msg-line">
+                        <span class="msg-prefix">•</span>
+                        <div class="msg-content tool-header">
+                            <span class="tool-name">${escapeHtml(label)}</span>
+                            ${detail ? `<span class="tool-cmd">${escapeHtml(detailPreview)}</span>` : ''}
+                        </div>
                     </div>
                 `;
                 el.dataset.toolId = event.call_id || '';
@@ -631,30 +587,44 @@
                 return;
             }
 
-            if (event.type === 'tool_call_completed') {
+            // Exec command end
+            if (event.type === 'exec_command_end') {
                 setActivity('');
-                const status = event.success ? '✓' : '✗';
-                const cls = event.success ? 'success' : 'failed';
+                const success = event.exit_code === 0;
+                const prefix = success ? '✔' : '✗';
+                const cls = success ? 'success' : 'failed';
+
+                // Prefer aggregated_output, fall back to stdout+stderr
+                let output = '';
+                if (event.aggregated_output) {
+                    output = event.aggregated_output;
+                } else if (event.stderr && event.stdout) {
+                    output = event.stdout + '\n' + event.stderr;
+                } else {
+                    output = event.stdout || event.stderr || '';
+                }
 
                 const el = document.createElement('div');
                 el.className = `msg tool ${cls}`;
 
+                // Show output (collapse long output)
                 let outputHtml = '';
-                if (event.output && event.output.trim()) {
-                    const formatted = formatOutput(event.output, event.tool_name);
-                    const isLong = event.output.split('\n').length > 10 || event.output.length > 500;
+                if (output && output.trim()) {
+                    const formatted = formatOutput(output, 'bash');
+                    const lineCount = output.split('\n').length;
+                    const isLong = lineCount > 5 || output.length > 300;
                     outputHtml = `
-                        <div class="tool-output ${isLong ? 'collapsed' : ''}" id="output-${Date.now()}">
+                        <div class="tool-output ${isLong ? 'collapsed' : ''}" id="out-${Date.now()}">
                             <pre>${formatted}</pre>
                         </div>
-                        ${isLong ? `<button class="expand-btn" onclick="toggleExpand(this)">Show more</button>` : ''}
+                        ${isLong ? `<button class="expand-btn" onclick="toggleExpand(this)">show ${lineCount - 5} more lines</button>` : ''}
                     `;
                 }
 
                 el.innerHTML = `
-                    <div class="msg-header">
-                        <span class="msg-prefix">${status}</span>
-                        <span style="color: var(--muted)">${event.success ? 'done' : 'failed'}</span>
+                    <div class="msg-line">
+                        <span class="msg-prefix">${prefix}</span>
+                        <div class="msg-content"><span style="color: var(--dim)">${success ? 'done' : 'failed'}</span></div>
                     </div>
                     ${outputHtml}
                 `;
@@ -663,40 +633,97 @@
                 return;
             }
 
-            if (event.type === 'tool_call_proposed') {
+            // Patch apply begin
+            if (event.type === 'patch_apply_begin') {
+                setActivity('editing...');
+                const el = document.createElement('div');
+                el.className = 'msg tool pending';
+                el.innerHTML = `
+                    <div class="msg-line">
+                        <span class="msg-prefix">•</span>
+                        <div class="msg-content tool-header">
+                            <span class="tool-name">Edit</span>
+                        </div>
+                    </div>
+                `;
+                el.dataset.toolId = event.call_id || '';
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Patch apply end
+            if (event.type === 'patch_apply_end') {
+                setActivity('');
+                const success = event.success;
+                const prefix = success ? '✔' : '✗';
+                const cls = success ? 'success' : 'failed';
+
+                // Format changes like TUI
+                const changes = Object.entries(event.changes || {}).map(([path, change]) => {
+                    // Count lines from the change
+                    let added = 0, removed = 0;
+                    if (change.type === 'Add' && change.content) {
+                        added = change.content.split('\n').length;
+                    } else if (change.type === 'Delete' && change.content) {
+                        removed = change.content.split('\n').length;
+                    } else if (change.type === 'Update' && change.unified_diff) {
+                        change.unified_diff.split('\n').forEach(line => {
+                            if (line.startsWith('+') && !line.startsWith('+++')) added++;
+                            if (line.startsWith('-') && !line.startsWith('---')) removed++;
+                        });
+                    }
+                    return { path, lines_added: added, lines_removed: removed };
+                });
+
+                const summaryHtml = formatFileChanges(changes);
+
+                const el = document.createElement('div');
+                el.className = `msg tool ${cls}`;
+                el.innerHTML = `
+                    <div class="msg-line">
+                        <span class="msg-prefix">${prefix}</span>
+                        <div class="msg-content">${summaryHtml || `<span style="color: var(--dim)">${success ? 'done' : 'failed'}</span>`}</div>
+                    </div>
+                `;
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Exec approval request
+            if (event.type === 'exec_approval_request') {
                 setActivity('awaiting approval...');
-                const name = event.tool_name || 'tool';
-                const summary = event.params?.summary || event.params_summary || '';
-                const hasAmendment = event.proposed_execpolicy_amendment;
-                const amendment = hasAmendment ? event.proposed_execpolicy_amendment : null;
+                const cmd = event.command ? event.command.join(' ') : '';
+                const amendment = event.proposed_execpolicy_amendment;
 
                 const el = document.createElement('div');
                 el.className = 'msg tool pending';
 
-                let buttonsHtml = '<div class="approval-buttons">';
-                buttonsHtml += `<button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>`;
+                let buttons = `<div class="approval-buttons">
+                    <button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>`;
 
-                if (hasAmendment) {
-                    const amendmentStr = Array.isArray(amendment) ? amendment.join(' ') : String(amendment);
-                    const escapedAmendment = amendmentStr.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-                    buttonsHtml += `<button class="btn-approve-always" onclick="approveAlways('${event.call_id}', '${escapedAmendment}')">Always Allow</button>`;
+                if (amendment) {
+                    const cmdStr = amendment.command ? amendment.command.join(' ') : '';
+                    const escaped = cmdStr.replace(/'/g, "\\'");
+                    buttons += `<button class="btn-always" onclick="approveAlways('${event.call_id}', '${escaped}')">Always</button>`;
                 }
 
-                buttonsHtml += `<button class="btn-abort" onclick="abort('${event.call_id}')">Reject</button>`;
-                buttonsHtml += '</div>';
+                buttons += `<button class="btn-reject" onclick="abort('${event.call_id}')">Reject</button></div>`;
 
-                if (hasAmendment && amendment) {
-                    const commandText = Array.isArray(amendment) ? amendment.join(' ') : String(amendment);
-                    buttonsHtml += `<div class="amendment-info">Will allow: ${escapeHtml(commandText)}</div>`;
+                if (amendment && amendment.command) {
+                    buttons += `<div class="approval-info">Will allow: ${escapeHtml(amendment.command.join(' '))}</div>`;
                 }
 
                 el.innerHTML = `
-                    <div class="msg-header">
+                    <div class="msg-line">
                         <span class="msg-prefix">?</span>
-                        <span class="tool-name">${escapeHtml(name)}</span>
+                        <div class="msg-content tool-header">
+                            <span class="tool-name">bash</span>
+                        </div>
                     </div>
-                    <div class="msg-content" style="color: var(--fg)">${escapeHtml(summary)}</div>
-                    ${buttonsHtml}
+                    ${cmd ? `<div class="msg-content" style="margin-left: 2ch; color: var(--fg)">${escapeHtml(cmd)}</div>` : ''}
+                    ${buttons}
                 `;
 
                 pendingApprovals.set(event.call_id, el);
@@ -705,13 +732,61 @@
                 return;
             }
 
-            // Session started
-            if (event.type === 'session_started') {
+            // Apply patch approval request
+            if (event.type === 'apply_patch_approval_request') {
+                setActivity('awaiting approval...');
+                const fileCount = Object.keys(event.changes || {}).length;
+
                 const el = document.createElement('div');
-                el.className = 'section-header';
-                el.textContent = `Workspace: ${event.workspace}`;
+                el.className = 'msg tool pending';
+
+                const buttons = `<div class="approval-buttons">
+                    <button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>
+                    <button class="btn-reject" onclick="abort('${event.call_id}')">Reject</button>
+                </div>`;
+
+                el.innerHTML = `
+                    <div class="msg-line">
+                        <span class="msg-prefix">?</span>
+                        <div class="msg-content tool-header">
+                            <span class="tool-name">Edit</span>
+                            <span class="tool-cmd">${fileCount} file(s)</span>
+                        </div>
+                    </div>
+                    ${buttons}
+                `;
+
+                pendingApprovals.set(event.call_id, el);
                 eventsEl.appendChild(el);
                 eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Session configured
+            if (event.type === 'session_configured') {
+                const el = document.createElement('div');
+                el.className = 'msg';
+                el.style.color = 'var(--dim)';
+                el.style.fontSize = '12px';
+                el.style.margin = '8px 0';
+                el.textContent = `Workspace: ${event.cwd}`;
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Error
+            if (event.type === 'error') {
+                const el = createMsg('error', '✗', `<span style="color: var(--red)">${escapeHtml(event.message)}</span>`);
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                setActivity('');
+                return;
+            }
+
+            // Task started - just update activity
+            if (event.type === 'task_started') {
+                setActivity('working...');
                 return;
             }
         }
@@ -720,16 +795,12 @@
             const output = btn.previousElementSibling;
             if (output.classList.contains('collapsed')) {
                 output.classList.remove('collapsed');
-                btn.textContent = 'Show less';
+                btn.textContent = 'show less';
             } else {
                 output.classList.add('collapsed');
-                btn.textContent = 'Show more';
+                const lines = (output.textContent || '').split('\n').length;
+                btn.textContent = `show ${lines - 8} more lines`;
             }
-        }
-
-        function escapeHtml(str) {
-            if (!str) return '';
-            return str.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
         }
 
         function sendInput() {
@@ -737,9 +808,7 @@
             if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
 
             lastSubmittedContent = content;
-            const el = createMsg('user', '›', escapeHtml(content));
-            el.querySelector('.msg-content').style.paddingLeft = '0';
-            eventsEl.appendChild(el);
+            eventsEl.appendChild(createMsg('user', '›', escapeHtml(content)));
             eventsEl.scrollTop = eventsEl.scrollHeight;
             setActivity('thinking...');
 
@@ -769,24 +838,11 @@
             removeApprovalButtons(callId);
         }
 
-        function reject(callId) {
-            fetch('/api/approvals', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ tool_call_id: callId, decision: 'reject' })
-            });
-            removeApprovalButtons(callId);
-        }
-
         function abort(callId) {
             fetch('/api/approvals', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    tool_call_id: callId,
-                    decision: 'abort',
-                    reason: null
-                })
+                body: JSON.stringify({ tool_call_id: callId, decision: 'abort', reason: null })
             });
             removeApprovalButtons(callId);
         }
@@ -795,7 +851,7 @@
             const el = pendingApprovals.get(callId);
             if (el) {
                 el.querySelector('.approval-buttons')?.remove();
-                el.querySelector('.amendment-info')?.remove();
+                el.querySelector('.approval-info')?.remove();
                 pendingApprovals.delete(callId);
             }
         }
