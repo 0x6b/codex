@@ -342,10 +342,20 @@
 
         let ws = null;
         let pendingApprovals = new Map();
-        let pendingTools = new Map(); // Track tool calls by ID for begin/end pairing
+        let pendingElicitations = new Map();
         let currentResponseEl = null;
+        let currentResponseContentEl = null;
         let currentResponseText = '';
         let lastSubmittedContent = null;
+        let hasStreamedResponse = false;
+        let reasoningBuffer = '';
+        let fullReasoningBuffer = '';
+        let lastSeq = 0;
+        const execCalls = new Map();
+        const mcpCalls = new Map();
+        const terminalWaits = new Map();
+        const mcpStartupStatus = new Map();
+        const unifiedExecSessions = new Map();
 
         marked.setOptions({ breaks: true, gfm: true });
 
@@ -362,6 +372,7 @@
                 statusEl.textContent = 'connected';
                 statusEl.className = 'connected';
                 sendBtn.disabled = false;
+                loadTranscript();
             };
 
             ws.onclose = () => {
@@ -378,23 +389,209 @@
 
             ws.onmessage = (e) => {
                 try {
-                    renderEvent(JSON.parse(e.data));
+                    handleIncomingEvent(JSON.parse(e.data));
                 } catch (err) {
                     console.error('Failed to parse event:', err);
                 }
             };
         }
 
-        function createMsg(type, prefix, content) {
+        async function loadTranscript() {
+            try {
+                const url = lastSeq ? `/api/transcript?since_seq=${lastSeq}` : '/api/transcript';
+                const res = await fetch(url);
+                if (!res.ok) return;
+                const events = await res.json();
+                if (Array.isArray(events)) {
+                    events.forEach(handleIncomingEvent);
+                }
+            } catch (err) {
+                console.warn('Failed to load transcript:', err);
+            }
+        }
+
+        function createMsgContainer(type) {
             const el = document.createElement('div');
-            el.className = `msg ${type}`;
-            el.innerHTML = `<div class="msg-line"><span class="msg-prefix">${prefix}</span><div class="msg-content">${content}</div></div>`;
+            el.className = type ? `msg ${type}` : 'msg';
             return el;
+        }
+
+        function appendMsgLine(container, prefix, contentHtml, extraClass = '') {
+            const line = document.createElement('div');
+            line.className = 'msg-line';
+            const prefixEl = document.createElement('span');
+            prefixEl.className = 'msg-prefix';
+            prefixEl.textContent = prefix;
+            const contentEl = document.createElement('div');
+            contentEl.className = extraClass ? `msg-content ${extraClass}` : 'msg-content';
+            contentEl.innerHTML = contentHtml;
+            line.appendChild(prefixEl);
+            line.appendChild(contentEl);
+            container.appendChild(line);
+            return contentEl;
+        }
+
+        function appendMsg(container) {
+            eventsEl.appendChild(container);
+            eventsEl.scrollTop = eventsEl.scrollHeight;
+        }
+
+        function appendSimpleMessage(prefix, text, type = '') {
+            const el = createMsgContainer(type);
+            appendMsgLine(el, prefix, escapeHtml(text));
+            appendMsg(el);
         }
 
         function escapeHtml(str) {
             if (!str) return '';
             return str.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+        }
+
+        function formatDuration(duration) {
+            if (!duration) return 'unknown';
+            if (typeof duration === 'string') return duration;
+            if (typeof duration === 'number') {
+                return formatDurationMillis(duration);
+            }
+            if (typeof duration === 'object') {
+                const secs = duration.secs ?? duration.seconds;
+                const nanos = duration.nanos ?? duration.nanoseconds ?? 0;
+                if (typeof secs === 'number') {
+                    const millis = secs * 1000 + Math.round(nanos / 1e6);
+                    return formatDurationMillis(millis);
+                }
+            }
+            return 'unknown';
+        }
+
+        function formatDurationMillis(millis) {
+            if (millis < 1000) return `${millis}ms`;
+            if (millis < 60000) return `${(millis / 1000).toFixed(2)}s`;
+            const minutes = Math.floor(millis / 60000);
+            const seconds = Math.floor((millis % 60000) / 1000);
+            return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+        }
+
+        function shellEscape(arg) {
+            if (!/[\\s"'$`\\\\]/.test(arg)) return arg;
+            return `'${arg.replace(/'/g, `'\\\\''`)}'`;
+        }
+
+        function escapeCommand(command) {
+            if (!Array.isArray(command)) return '';
+            return command.map(shellEscape).join(' ');
+        }
+
+        function stripShellCommand(command) {
+            if (!Array.isArray(command) || command.length === 0) return '';
+            const shell = command[0];
+            const isShell = ['bash', 'zsh', '/bin/bash', '/usr/bin/bash', '/bin/zsh', '/usr/bin/zsh'].includes(shell);
+            if (isShell && command[1] === '-lc' && command.length >= 3) {
+                return command.slice(2).join(' ');
+            }
+            return escapeCommand(command);
+        }
+
+        function truncateText(text, max) {
+            if (text.length <= max) return text;
+            return text.slice(0, max - 1) + '…';
+        }
+
+        function execSnippet(command) {
+            return truncateText(stripShellCommand(command), 80);
+        }
+
+        function extractFirstBold(text) {
+            const open = text.indexOf('**');
+            if (open === -1) return null;
+            const close = text.indexOf('**', open + 2);
+            if (close === -1) return null;
+            return text.slice(open + 2, close).trim() || null;
+        }
+
+        function reasoningSummaryFromBuffer(text) {
+            const trimmed = text.trim();
+            if (!trimmed) return null;
+            const open = trimmed.indexOf('**');
+            if (open !== -1) {
+                const close = trimmed.indexOf('**', open + 2);
+                if (close !== -1) {
+                    const after = trimmed.slice(close + 2);
+                    if (after.trim()) {
+                        return after.trim();
+                    }
+                }
+            }
+            return trimmed;
+        }
+
+        function isExploringParsed(parsed) {
+            if (!Array.isArray(parsed) || parsed.length === 0) return false;
+            return parsed.every(item => ['read', 'list_files', 'search'].includes(item.type));
+        }
+
+        function formatExploringLines(parsed) {
+            const lines = [];
+            if (!Array.isArray(parsed)) return lines;
+            const reads = parsed.filter(item => item.type === 'read').map(item => item.name).filter(Boolean);
+            if (reads.length > 0 && reads.length === parsed.length) {
+                lines.push({ title: 'Read', detail: reads.join(', ') });
+                return lines;
+            }
+            parsed.forEach(item => {
+                if (item.type === 'read') {
+                    lines.push({ title: 'Read', detail: item.name || item.cmd || '' });
+                } else if (item.type === 'list_files') {
+                    lines.push({ title: 'List', detail: item.path || item.cmd || '' });
+                } else if (item.type === 'search') {
+                    if (item.query && item.path) {
+                        lines.push({ title: 'Search', detail: `${item.query} in ${item.path}` });
+                    } else if (item.query) {
+                        lines.push({ title: 'Search', detail: item.query });
+                    } else {
+                        lines.push({ title: 'Search', detail: item.cmd || '' });
+                    }
+                } else {
+                    lines.push({ title: 'Run', detail: item.cmd || '' });
+                }
+            });
+            return lines;
+        }
+
+        function formatMcpInvocation(invocation) {
+            if (!invocation) return '';
+            const args = invocation.arguments ? JSON.stringify(invocation.arguments) : '';
+            return `${invocation.server}.${invocation.tool}(${args})`;
+        }
+
+        function formatMcpResult(result) {
+            if (!result) return { success: false, lines: ['(no result)'] };
+            if (result.Ok) {
+                const payload = result.Ok;
+                const isError = payload.is_error === true;
+                const lines = [];
+                if (Array.isArray(payload.content) && payload.content.length > 0) {
+                    payload.content.forEach(block => {
+                        if (typeof block.text === 'string') {
+                            lines.push(block.text);
+                        } else if (block.uri) {
+                            lines.push(`link: ${block.uri}`);
+                        } else if (block.data) {
+                            lines.push('<image content>');
+                        } else {
+                            lines.push(JSON.stringify(block));
+                        }
+                    });
+                }
+                if (payload.structured_content) {
+                    lines.push(JSON.stringify(payload.structured_content));
+                }
+                return { success: !isError, lines: lines.length ? lines : ['(no output)'] };
+            }
+            if (result.Err) {
+                return { success: false, lines: [`Error: ${result.Err}`] };
+            }
+            return { success: false, lines: [JSON.stringify(result)] };
         }
 
         function formatDiff(text) {
@@ -471,576 +668,689 @@
             return escaped;
         }
 
-        // Format parsed_cmd for display (mirrors TUI logic)
-        function formatParsedCmd(parsed) {
-            if (!parsed || parsed.length === 0) return { label: 'Run', detail: '' };
+                                function handleIncomingEvent(event) {
+            if (event && typeof event.seq === 'number') {
+                if (event.seq <= lastSeq) return;
+                lastSeq = event.seq;
+            }
+            renderEvent(event);
+        }
 
-            const first = parsed[0];
-            const type = first.type;
+        function startResponseStream() {
+            currentResponseEl = createMsgContainer('response');
+            currentResponseContentEl = appendMsgLine(
+                currentResponseEl,
+                '•',
+                '<span class="text"></span><span class="cursor"></span>'
+            );
+            appendMsg(currentResponseEl);
+            currentResponseText = '';
+            hasStreamedResponse = true;
+        }
 
-            if (type === 'Read') {
-                if (parsed.length === 1) {
-                    return { label: 'Read', detail: first.name || '' };
+        function finalizeResponseStream() {
+            if (!currentResponseEl || !currentResponseContentEl) return;
+            const html = currentResponseText ? marked.parse(currentResponseText) : '';
+            currentResponseContentEl.innerHTML = html;
+            currentResponseEl = null;
+            currentResponseContentEl = null;
+            currentResponseText = '';
+        }
+
+        function appendAgentMessage(message) {
+            const el = createMsgContainer('response');
+            appendMsgLine(el, '•', marked.parse(message || ''));
+            appendMsg(el);
+        }
+
+        function appendUserMessage(message) {
+            const el = createMsgContainer('user');
+            appendMsgLine(el, '›', escapeHtml(message));
+            appendMsg(el);
+        }
+
+        function appendReasoningSummary() {
+            fullReasoningBuffer += reasoningBuffer;
+            const summary = reasoningSummaryFromBuffer(fullReasoningBuffer);
+            reasoningBuffer = '';
+            fullReasoningBuffer = '';
+            if (!summary) return;
+            const el = createMsgContainer('reasoning');
+            appendMsgLine(el, '•', marked.parse(summary));
+            appendMsg(el);
+        }
+
+        function appendPlanUpdate(update) {
+            const el = createMsgContainer('plan');
+            appendMsgLine(el, '•', escapeHtml('Updated Plan'));
+            const details = [];
+            if (update.explanation && update.explanation.trim()) {
+                details.push(update.explanation.trim());
+            }
+            if (!Array.isArray(update.plan) || update.plan.length === 0) {
+                details.push('(no steps provided)');
+            } else {
+                update.plan.forEach(item => {
+                    const status = item.status || 'pending';
+                    const box = status === 'completed' ? '✔' : '□';
+                    details.push(`${box} ${item.step}`);
+                });
+            }
+            details.forEach(line => appendMsgLine(el, '  └', escapeHtml(line)));
+            appendMsg(el);
+        }
+
+        function countPatchLines(change) {
+            let added = 0;
+            let removed = 0;
+            if (!change) return { added, removed };
+            if (change.type === 'Add' && change.content) {
+                added = change.content.split('\\n').length;
+            } else if (change.type === 'Delete' && change.content) {
+                removed = change.content.split('\\n').length;
+            } else if (change.type === 'Update' && change.unified_diff) {
+                change.unified_diff.split('\\n').forEach(line => {
+                    if (line.startsWith('+') && !line.startsWith('+++')) added++;
+                    if (line.startsWith('-') && !line.startsWith('---')) removed++;
+                });
+            }
+            return { added, removed };
+        }
+
+        function appendPatchSummary(changes) {
+            const el = createMsgContainer('tool');
+            appendMsgLine(el, '•', escapeHtml('Edited'));
+            const entries = Object.entries(changes || {});
+            if (entries.length === 0) {
+                appendMsgLine(el, '  └', escapeHtml('(no changes provided)'));
+            } else {
+                entries.forEach(([path, change]) => {
+                    const { added, removed } = countPatchLines(change);
+                    appendMsgLine(el, '  └', escapeHtml(`${path} (+${added} -${removed})`));
+                });
+            }
+            appendMsg(el);
+        }
+
+        function appendPatchFailure(stderr) {
+            const el = createMsgContainer('error');
+            appendMsgLine(el, '✘', escapeHtml('Failed to apply patch'));
+            if (stderr && stderr.trim()) {
+                const outputEl = document.createElement('div');
+                outputEl.className = 'tool-output';
+                outputEl.innerHTML = `<pre>${formatOutput(stderr, 'bash')}</pre>`;
+                el.appendChild(outputEl);
+            }
+            appendMsg(el);
+        }
+
+        function appendApprovalDecision(data, decision) {
+            if (!data || data.type !== 'exec') return;
+            const snippet = execSnippet(data.command || []);
+            let prefix = '✔';
+            let text = '';
+            switch (decision) {
+                case 'approve':
+                    text = `You approved codex to run ${snippet} this time`;
+                    break;
+                case 'approve_always':
+                    text = `You approved codex to run ${snippet} and applied the execpolicy amendment`;
+                    break;
+                case 'approve_session':
+                    text = `You approved codex to run ${snippet} every time this session`;
+                    break;
+                case 'reject':
+                    prefix = '✗';
+                    text = `You did not approve codex to run ${snippet}`;
+                    break;
+                case 'abort':
+                    prefix = '✗';
+                    text = `You canceled the request to run ${snippet}`;
+                    break;
+                default:
+                    return;
+            }
+            const el = createMsgContainer('tool');
+            appendMsgLine(el, prefix, escapeHtml(text));
+            appendMsg(el);
+        }
+
+        function appendReviewStatus(text) {
+            const el = createMsgContainer('review');
+            appendMsgLine(el, '', escapeHtml(text));
+            appendMsg(el);
+        }
+
+        function updateMcpStartupActivity() {
+            const entries = Array.from(mcpStartupStatus.entries());
+            const starting = entries.filter(([, status]) => status && status.state === 'starting');
+            if (starting.length === 0) return;
+            const total = entries.length;
+            const startingNames = starting.map(([name]) => name).sort();
+            const toShow = startingNames.slice(0, 3);
+            if (startingNames.length > 3) {
+                toShow.push('…');
+            }
+            if (total > 1) {
+                const completed = total - startingNames.length;
+                setActivity(`Starting MCP servers (${completed}/${total}): ${toShow.join(', ')}`);
+            } else {
+                setActivity(`Booting MCP server: ${toShow[0]}`);
+            }
+        }
+
+        function execHeaderText(event, phase) {
+            const command = stripShellCommand(event.command || []);
+            const source = event.source || 'agent';
+            if (source === 'unified_exec_interaction') {
+                const input = event.interaction_input || '';
+                if (input.trim()) {
+                    const preview = truncateText(input.replace(/\n/g, '\\n'), 80);
+                    return phase === 'end'
+                        ? `Interacted with ${command}, sent "${preview}"`
+                        : `Interacting with ${command}, sent "${preview}"`;
                 }
-                const names = parsed.filter(p => p.type === 'Read').map(p => p.name);
-                if (names.length <= 3) {
-                    return { label: 'Read', detail: names.join(', ') };
-                }
-                return { label: 'Read', detail: `${names.length} files` };
+                return phase === 'end' ? `Waited for ${command}` : `Waiting for ${command}`;
+            }
+            if (source === 'user_shell') {
+                return phase === 'end' ? `You ran ${command}` : `Running ${command}`;
+            }
+            return phase === 'end' ? `Ran ${command}` : `Running ${command}`;
+        }
+
+        function appendOutputBlock(container, output) {
+            const formatted = formatOutput(output, 'bash');
+            const lineCount = output.split('\\n').length;
+            const isLong = lineCount > 8 || output.length > 500;
+            const outputEl = document.createElement('div');
+            outputEl.className = `tool-output${isLong ? ' collapsed' : ''}`;
+            outputEl.innerHTML = `<pre>${formatted}</pre>`;
+            container.appendChild(outputEl);
+            if (isLong) {
+                const btn = document.createElement('button');
+                btn.className = 'expand-btn';
+                const extraLines = Math.max(0, lineCount - 8);
+                btn.textContent = `show ${extraLines} more lines`;
+                btn.addEventListener('click', () => toggleExpand(btn));
+                container.appendChild(btn);
+            }
+        }
+
+        function handleExecBegin(event) {
+            setActivity('running...');
+            const exploring = isExploringParsed(event.parsed_cmd) && event.source !== 'user_shell';
+            const el = createMsgContainer('tool');
+            if (exploring) {
+                const header = appendMsgLine(el, '•', escapeHtml('Exploring'));
+                const lines = formatExploringLines(event.parsed_cmd);
+                lines.forEach(line => {
+                    appendMsgLine(el, '  └', escapeHtml(`${line.title} ${line.detail}`));
+                });
+                appendMsg(el);
+                execCalls.set(event.call_id, { kind: 'exploring', el, header, parsed: event.parsed_cmd });
+                return;
+            }
+            const header = appendMsgLine(el, '•', escapeHtml(execHeaderText(event, 'start')));
+            appendMsg(el);
+            execCalls.set(event.call_id, {
+                kind: 'command',
+                el,
+                header,
+                command: event.command,
+                source: event.source,
+                interactionInput: event.interaction_input,
+            });
+        }
+
+        function handleExecEnd(event) {
+            setActivity('');
+            const record = execCalls.get(event.call_id);
+            if (record && record.kind === 'exploring') {
+                record.header.innerHTML = escapeHtml('Explored');
+                execCalls.delete(event.call_id);
+                return;
+            }
+            const el = record ? record.el : createMsgContainer('tool');
+            const header = record ? record.header : appendMsgLine(el, '•', '');
+            header.innerHTML = escapeHtml(execHeaderText({
+                command: record?.command || event.command,
+                source: record?.source || event.source,
+                interaction_input: record?.interactionInput || event.interaction_input,
+            }, 'end');
+
+            const formattedOutput = event.formatted_output || '';
+            if (formattedOutput.trim()) {
+                appendOutputBlock(el, formattedOutput);
+            } else if (event.source !== 'unified_exec_interaction') {
+                appendMsgLine(el, '  └', escapeHtml('(no output)'));
             }
 
-            if (type === 'ListFiles') {
-                return { label: 'List', detail: first.path || first.cmd || '' };
-            }
+            const duration = formatDuration(event.duration);
+            const success = event.exit_code === 0;
+            const suffix = success ? `• ${duration}` : `(${event.exit_code}) • ${duration}`;
+            appendMsgLine(el, success ? '✓' : '✗', escapeHtml(suffix));
 
-            if (type === 'Search') {
-                let detail = '';
-                if (first.query && first.path) {
-                    detail = `${first.query} in ${first.path}`;
-                } else if (first.query) {
-                    detail = first.query;
-                } else {
-                    detail = first.cmd || '';
+            if (!record) {
+                appendMsg(el);
+            }
+            execCalls.delete(event.call_id);
+        }
+
+        function handleTerminalInteraction(event) {
+            const key = event.process_id || event.call_id;
+            const commandDisplay = unifiedExecSessions.get(key);
+            const stdin = event.stdin || '';
+            if (!stdin) {
+                const existing = terminalWaits.get(key);
+                if (existing) return;
+                const el = createMsgContainer('tool');
+                const message = commandDisplay
+                    ? `Waiting for background terminal · ${commandDisplay}`
+                    : 'Waiting for background terminal';
+                appendMsgLine(el, '•', escapeHtml(message));
+                appendMsg(el);
+                terminalWaits.set(key, el);
+                return;
+            }
+            const waiting = terminalWaits.get(key);
+            if (waiting) {
+                terminalWaits.delete(key);
+            }
+            const el = createMsgContainer('tool');
+            const message = commandDisplay
+                ? `Interacted with background terminal · ${commandDisplay}`
+                : 'Interacted with background terminal';
+            appendMsgLine(el, '↳', escapeHtml(message));
+            const lines = stdin.split('\\n');
+            lines.forEach((line, idx) => {
+                appendMsgLine(el, idx == 0 ? '  └' : '    ', escapeHtml(line));
+            });
+            appendMsg(el);
+        }
+
+        function handleMcpBegin(event) {
+            const el = createMsgContainer('tool');
+            const header = appendMsgLine(el, '•', escapeHtml(`Calling ${formatMcpInvocation(event.invocation)}`));
+            appendMsg(el);
+            mcpCalls.set(event.call_id, { el, header, invocation: event.invocation });
+        }
+
+        function handleMcpEnd(event) {
+            const record = mcpCalls.get(event.call_id);
+            const el = record ? record.el : createMsgContainer('tool');
+            const header = record ? record.header : appendMsgLine(el, '•', '');
+            header.innerHTML = escapeHtml(`Called ${formatMcpInvocation(event.invocation)}`);
+            const result = formatMcpResult(event.result);
+            result.lines.forEach(line => appendMsgLine(el, '  └', escapeHtml(line)));
+            if (!record) {
+                appendMsg(el);
+            }
+            mcpCalls.delete(event.call_id);
+        }
+
+        function appendMcpTools(event) {
+            const el = createMsgContainer('tool');
+            appendMsgLine(el, '•', escapeHtml('MCP Tools'));
+            const servers = new Map();
+            const tools = event.tools || {};
+            Object.keys(tools).forEach(full => {
+                const trimmed = full.replace(/^mcp__/, '');
+                const parts = trimmed.split('__');
+                const server = parts[0] || 'unknown';
+                const tool = parts.slice(1).join('__') || full;
+                if (!servers.has(server)) {
+                    servers.set(server, []);
                 }
-                return { label: 'Search', detail };
+                servers.get(server).push(tool);
+            });
+            const resourceServers = Object.keys(event.resources || {});
+            const templateServers = Object.keys(event.resource_templates || {});
+            resourceServers.forEach(server => {
+                if (!servers.has(server)) servers.set(server, []);
+            });
+            templateServers.forEach(server => {
+                if (!servers.has(server)) servers.set(server, []);
+            });
+            const names = Array.from(servers.keys()).sort();
+            if (names.length === 0) {
+                appendMsgLine(el, '  └', escapeHtml('No MCP tools available.'));
+                appendMsg(el);
+                return;
             }
-
-            // Unknown
-            return { label: 'Run', detail: first.cmd || '' };
+            names.forEach(server => {
+                appendMsgLine(el, '  └', escapeHtml(server));
+                const serverTools = (servers.get(server) || []).sort();
+                if (serverTools.length > 0) {
+                    appendMsgLine(el, '    ', escapeHtml(`tools: ${serverTools.join(', ')}`));
+                }
+                const resources = (event.resources && event.resources[server]) || [];
+                if (resources.length > 0) {
+                    const names = resources.map(r => r.name || r.uri || '').filter(Boolean);
+                    appendMsgLine(el, '    ', escapeHtml(`resources: ${names.join(', ')}`));
+                }
+                const templates = (event.resource_templates && event.resource_templates[server]) || [];
+                if (templates.length > 0) {
+                    const names = templates.map(t => t.name || t.uri_template || '').filter(Boolean);
+                    appendMsgLine(el, '    ', escapeHtml(`templates: ${names.join(', ')}`));
+                }
+            });
+            appendMsg(el);
         }
 
         function renderEvent(event) {
-            // EventMsg types use snake_case
+            if (!event || !event.type) return;
 
-            // Agent reasoning delta - update activity but don't display
-            if (event.type === 'agent_reasoning_delta') {
-                setActivity('thinking...');
-                return;
-            }
-
-            // Agent message delta - streaming response
-            if (event.type === 'agent_message_delta') {
-                setActivity('responding...');
-                if (!currentResponseEl) {
-                    currentResponseEl = createMsg('response', '•', '<span class="text"></span><span class="cursor"></span>');
-                    eventsEl.appendChild(currentResponseEl);
-                    currentResponseText = '';
-                }
-                currentResponseText += event.delta;
-                const contentEl = currentResponseEl.querySelector('.msg-content');
-                if (contentEl) {
-                    contentEl.innerHTML = marked.parse(currentResponseText) + '<span class="cursor"></span>';
-                }
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Task complete
-            if (event.type === 'task_complete') {
-                if (currentResponseEl) {
-                    currentResponseEl.querySelector('.cursor')?.remove();
-                    const contentEl = currentResponseEl.querySelector('.msg-content');
-                    if (contentEl && currentResponseText) {
-                        contentEl.innerHTML = marked.parse(currentResponseText);
+            switch (event.type) {
+                case 'session_configured': {
+                    const el = createMsgContainer('session');
+                    const effort = event.reasoning_effort ? ` (reasoning ${event.reasoning_effort})` : '';
+                    appendMsgLine(el, '•', escapeHtml(`Model: ${event.model}${effort}`));
+                    appendMsgLine(el, '  ', escapeHtml(`Workspace: ${event.cwd}`));
+                    if (event.session_id) {
+                        appendMsgLine(el, '  ', escapeHtml(`Session: ${event.session_id}`));
                     }
-                    currentResponseEl = null;
-                    currentResponseText = '';
-                }
-                setActivity('');
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // User message
-            if (event.type === 'user_message') {
-                if (lastSubmittedContent && event.message.trim() === lastSubmittedContent.trim()) {
-                    lastSubmittedContent = null;
+                    appendMsg(el);
+                    if (Array.isArray(event.initial_messages)) {
+                        event.initial_messages.forEach(renderEvent);
+                    }
+                    if (event.history_entry_count === 0) {
+                        const help = createMsgContainer('help');
+                        appendMsgLine(help, '  ', escapeHtml('To get started, describe a task or try one of these commands:'));
+                        appendMsgLine(help, '  ', escapeHtml('/init - create an AGENTS.md file with instructions for Codex'));
+                        appendMsgLine(help, '  ', escapeHtml('/status - show current session configuration'));
+                        appendMsgLine(help, '  ', escapeHtml('/approvals - choose what Codex can do without approval'));
+                        appendMsgLine(help, '  ', escapeHtml('/model - choose what model and reasoning effort to use'));
+                        appendMsgLine(help, '  ', escapeHtml('/review - review any changes and find issues'));
+                        appendMsg(help);
+                    }
                     return;
                 }
-                eventsEl.appendChild(createMsg('user', '›', escapeHtml(event.message)));
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                setActivity('thinking...');
-                return;
-            }
-
-            // Exec command begin
-            if (event.type === 'exec_command_begin') {
-                setActivity('running...');
-                const { label, detail } = formatParsedCmd(event.parsed_cmd);
-                const detailPreview = detail.length > 60 ? detail.slice(0, 57) + '...' : detail;
-
-                const el = document.createElement('div');
-                el.className = 'msg tool pending';
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">•</span>
-                        <div class="msg-content tool-header">
-                            <span class="tool-name">${escapeHtml(label)}</span>
-                            ${detail ? `<span class="tool-cmd">${escapeHtml(detailPreview)}</span>` : ''}
-                        </div>
-                    </div>
-                `;
-                el.dataset.toolId = event.call_id || '';
-                if (event.call_id) {
-                    pendingTools.set(event.call_id, { el, label, detail });
-                }
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Exec command end
-            if (event.type === 'exec_command_end') {
-                setActivity('');
-                const success = event.exit_code === 0;
-                const prefix = success ? '✔' : '✗';
-                const cls = success ? 'success' : 'failed';
-
-                // Prefer aggregated_output, fall back to stdout+stderr
-                let output = '';
-                if (event.aggregated_output) {
-                    output = event.aggregated_output;
-                } else if (event.stderr && event.stdout) {
-                    output = event.stdout + '\n' + event.stderr;
-                } else {
-                    output = event.stdout || event.stderr || '';
-                }
-
-                // Build output HTML (collapse long output)
-                let outputHtml = '';
-                if (output && output.trim()) {
-                    const formatted = formatOutput(output, 'bash');
-                    const lineCount = output.split('\n').length;
-                    const isLong = lineCount > 5 || output.length > 300;
-                    outputHtml = `
-                        <div class="tool-output ${isLong ? 'collapsed' : ''}" id="out-${Date.now()}">
-                            <pre>${formatted}</pre>
-                        </div>
-                        ${isLong ? `<button class="expand-btn" onclick="toggleExpand(this)">show ${lineCount - 5} more lines</button>` : ''}
-                    `;
-                }
-
-                // Try to update existing element from begin event
-                const pending = pendingTools.get(event.call_id);
-                if (pending) {
-                    const el = pending.el;
-                    el.className = `msg tool ${cls}`;
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">${prefix}</span>
-                            <div class="msg-content tool-header">
-                                <span class="tool-name">${escapeHtml(pending.label)}</span>
-                                ${pending.detail ? `<span class="tool-cmd">${escapeHtml(pending.detail.length > 60 ? pending.detail.slice(0, 57) + '...' : pending.detail)}</span>` : ''}
-                            </div>
-                        </div>
-                        ${outputHtml}
-                    `;
-                    pendingTools.delete(event.call_id);
-                } else {
-                    // Fallback: create new element if no begin event was received
-                    const el = document.createElement('div');
-                    el.className = `msg tool ${cls}`;
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">${prefix}</span>
-                            <div class="msg-content"><span style="color: var(--dim)">${success ? 'done' : 'failed'}</span></div>
-                        </div>
-                        ${outputHtml}
-                    `;
-                    eventsEl.appendChild(el);
-                }
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Patch apply begin
-            if (event.type === 'patch_apply_begin') {
-                setActivity('editing...');
-                const el = document.createElement('div');
-                el.className = 'msg tool pending';
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">•</span>
-                        <div class="msg-content tool-header">
-                            <span class="tool-name">Edit</span>
-                        </div>
-                    </div>
-                `;
-                el.dataset.toolId = event.call_id || '';
-                if (event.call_id) {
-                    pendingTools.set(event.call_id, { el, type: 'patch', changes: event.changes });
-                }
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Patch apply end
-            if (event.type === 'patch_apply_end') {
-                setActivity('');
-                const success = event.success;
-                const prefix = success ? '✔' : '✗';
-                const cls = success ? 'success' : 'failed';
-
-                // Format changes like TUI
-                const changes = Object.entries(event.changes || {}).map(([path, change]) => {
-                    // Count lines from the change
-                    let added = 0, removed = 0;
-                    if (change.type === 'Add' && change.content) {
-                        added = change.content.split('\n').length;
-                    } else if (change.type === 'Delete' && change.content) {
-                        removed = change.content.split('\n').length;
-                    } else if (change.type === 'Update' && change.unified_diff) {
-                        change.unified_diff.split('\n').forEach(line => {
-                            if (line.startsWith('+') && !line.startsWith('+++')) added++;
-                            if (line.startsWith('-') && !line.startsWith('---')) removed++;
-                        });
+                case 'agent_message_delta': {
+                    setActivity('responding...');
+                    if (!currentResponseEl) {
+                        startResponseStream();
                     }
-                    return { path, lines_added: added, lines_removed: removed };
-                });
-
-                const summaryHtml = formatFileChanges(changes);
-
-                // Try to update existing element from begin event
-                const pending = pendingTools.get(event.call_id);
-                if (pending) {
-                    const el = pending.el;
-                    el.className = `msg tool ${cls}`;
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">${prefix}</span>
-                            <div class="msg-content">${summaryHtml || `<span style="color: var(--dim)">${success ? 'done' : 'failed'}</span>`}</div>
-                        </div>
+                    currentResponseText += event.delta || '';
+                    if (currentResponseContentEl) {
+                        currentResponseContentEl.innerHTML = marked.parse(currentResponseText) + '<span class="cursor"></span>';
+                    }
+                    return;
+                }
+                case 'agent_message': {
+                    if (!hasStreamedResponse) {
+                        appendAgentMessage(event.message || '');
+                    }
+                    hasStreamedResponse = false;
+                    return;
+                }
+                case 'agent_reasoning_delta':
+                case 'agent_reasoning_raw_content_delta': {
+                    const delta = event.delta || '';
+                    reasoningBuffer += delta;
+                    const header = extractFirstBold(reasoningBuffer);
+                    setActivity(header || 'thinking...');
+                    return;
+                }
+                case 'agent_reasoning': {
+                    reasoningBuffer += event.text || '';
+                    appendReasoningSummary();
+                    setActivity('');
+                    return;
+                }
+                case 'agent_reasoning_raw_content': {
+                    reasoningBuffer += event.text || '';
+                    appendReasoningSummary();
+                    setActivity('');
+                    return;
+                }
+                case 'agent_reasoning_section_break': {
+                    fullReasoningBuffer += `${reasoningBuffer}\\n\\n`;
+                    reasoningBuffer = '';
+                    return;
+                }
+                case 'task_started': {
+                    setActivity('working...');
+                    return;
+                }
+                case 'task_complete': {
+                    finalizeResponseStream();
+                    setActivity('');
+                    hasStreamedResponse = false;
+                    return;
+                }
+                case 'user_message': {
+                    const message = event.message || '';
+                    if (lastSubmittedContent && message.trim() === lastSubmittedContent.trim()) {
+                        lastSubmittedContent = null;
+                        return;
+                    }
+                    appendUserMessage(message);
+                    setActivity('thinking...');
+                    return;
+                }
+                case 'warning': {
+                    appendSimpleMessage('⚠', event.message || '', 'warning');
+                    return;
+                }
+                case 'error': {
+                    appendSimpleMessage('■', event.message || '', 'error');
+                    setActivity('');
+                    return;
+                }
+                case 'context_compacted': {
+                    appendAgentMessage('Context compacted');
+                    return;
+                }
+                case 'turn_aborted': {
+                    const reason = event.reason;
+                    if (reason === 'replaced') {
+                        appendSimpleMessage('■', 'Turn aborted: replaced by a new task', 'error');
+                    } else if (reason === 'interrupted') {
+                        appendSimpleMessage(
+                            '■',
+                            'Conversation interrupted - tell the model what to do differently. Something went wrong? Hit `/feedback` to report the issue.',
+                            'error'
+                        );
+                    }
+                    return;
+                }
+                case 'plan_update': {
+                    appendPlanUpdate(event);
+                    return;
+                }
+                case 'exec_command_begin': {
+                    if (event.source === 'unified_exec_startup') {
+                        const key = event.process_id || event.call_id;
+                        unifiedExecSessions.set(key, stripShellCommand(event.command));
+                    }
+                    handleExecBegin(event);
+                    return;
+                }
+                case 'exec_command_end': {
+                    handleExecEnd(event);
+                    if (event.source === 'unified_exec_startup') {
+                        const key = event.process_id || event.call_id;
+                        unifiedExecSessions.delete(key);
+                    }
+                    return;
+                }
+                case 'terminal_interaction': {
+                    handleTerminalInteraction(event);
+                    return;
+                }
+                case 'exec_approval_request': {
+                    setActivity('awaiting approval...');
+                    const cmd = Array.isArray(event.command) ? event.command.join(' ') : '';
+                    const el = createMsgContainer('tool pending');
+                    appendMsgLine(el, '?', '<span class="tool-name">bash</span>', 'tool-header');
+                    if (cmd) {
+                        appendMsgLine(el, '  ', escapeHtml(cmd));
+                    }
+                    if (event.reason) {
+                        appendMsgLine(el, '  ', escapeHtml(event.reason));
+                    }
+                    const buttons = document.createElement('div');
+                    buttons.className = 'approval-buttons';
+                    let buttonsHtml = `<button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>`;
+                    if (event.proposed_execpolicy_amendment && event.proposed_execpolicy_amendment.command) {
+                        const cmdStr = event.proposed_execpolicy_amendment.command.join(' ').replace(/'/g, "\\'");
+                        buttonsHtml += `<button class="btn-always" onclick="approveAlways('${event.call_id}', '${cmdStr}')">Always</button>`;
+                    }
+                    buttonsHtml += `<button class="btn-reject" onclick="abort('${event.call_id}')">Reject</button>`;
+                    buttons.innerHTML = buttonsHtml;
+                    el.appendChild(buttons);
+                    if (event.proposed_execpolicy_amendment && event.proposed_execpolicy_amendment.command) {
+                        const info = document.createElement('div');
+                        info.className = 'approval-info';
+                        info.textContent = `Will allow: ${event.proposed_execpolicy_amendment.command.join(' ')}`;
+                        el.appendChild(info);
+                    }
+                    pendingApprovals.set(event.call_id, { element: el, type: 'exec', command: event.command });
+                    appendMsg(el);
+                    return;
+                }
+                case 'apply_patch_approval_request': {
+                    setActivity('awaiting approval...');
+                    const el = createMsgContainer('tool pending');
+                    appendMsgLine(el, '?', '<span class="tool-name">Edit</span>', 'tool-header');
+                    const fileCount = Object.keys(event.changes || {}).length;
+                    appendMsgLine(el, '  ', escapeHtml(`${fileCount} file(s)`));
+                    const buttons = document.createElement('div');
+                    buttons.className = 'approval-buttons';
+                    buttons.innerHTML = `
+                        <button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>
+                        <button class="btn-reject" onclick="abort('${event.call_id}')">Reject</button>
                     `;
-                    pendingTools.delete(event.call_id);
-                } else {
-                    // Fallback: create new element if no begin event was received
-                    const el = document.createElement('div');
-                    el.className = `msg tool ${cls}`;
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">${prefix}</span>
-                            <div class="msg-content">${summaryHtml || `<span style="color: var(--dim)">${success ? 'done' : 'failed'}</span>`}</div>
-                        </div>
+                    el.appendChild(buttons);
+                    pendingApprovals.set(event.call_id, { element: el, type: 'patch', changes: event.changes });
+                    appendMsg(el);
+                    return;
+                }
+                case 'elicitation_request': {
+                    setActivity('awaiting approval...');
+                    const el = createMsgContainer('tool pending');
+                    appendMsgLine(el, '?', escapeHtml(`MCP ${event.server_name}`));
+                    appendMsgLine(el, '  ', escapeHtml(event.message || ''));
+                    const buttons = document.createElement('div');
+                    buttons.className = 'approval-buttons';
+                    buttons.innerHTML = `
+                        <button class="btn-approve" onclick="acceptElicitation('${event.id}', '${event.server_name}')">Accept</button>
+                        <button class="btn-reject" onclick="declineElicitation('${event.id}', '${event.server_name}')">Decline</button>
+                        <button class="btn-reject" onclick="cancelElicitation('${event.id}', '${event.server_name}')">Cancel</button>
                     `;
-                    eventsEl.appendChild(el);
+                    el.appendChild(buttons);
+                    pendingElicitations.set(event.id, el);
+                    appendMsg(el);
+                    return;
                 }
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Exec approval request
-            if (event.type === 'exec_approval_request') {
-                setActivity('awaiting approval...');
-                const cmd = event.command ? event.command.join(' ') : '';
-                const amendment = event.proposed_execpolicy_amendment;
-
-                const el = document.createElement('div');
-                el.className = 'msg tool pending';
-
-                let buttons = `<div class="approval-buttons">
-                    <button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>`;
-
-                if (amendment) {
-                    const cmdStr = amendment.command ? amendment.command.join(' ') : '';
-                    const escaped = cmdStr.replace(/'/g, "\\'");
-                    buttons += `<button class="btn-always" onclick="approveAlways('${event.call_id}', '${escaped}')">Always</button>`;
+                case 'patch_apply_begin': {
+                    setActivity('editing...');
+                    appendPatchSummary(event.changes);
+                    return;
                 }
-
-                buttons += `<button class="btn-reject" onclick="abort('${event.call_id}')">Reject</button></div>`;
-
-                if (amendment && amendment.command) {
-                    buttons += `<div class="approval-info">Will allow: ${escapeHtml(amendment.command.join(' '))}</div>`;
+                case 'patch_apply_end': {
+                    setActivity('');
+                    if (!event.success) {
+                        appendPatchFailure(event.stderr || '');
+                    }
+                    return;
                 }
-
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">?</span>
-                        <div class="msg-content tool-header">
-                            <span class="tool-name">bash</span>
-                        </div>
-                    </div>
-                    ${cmd ? `<div class="msg-content" style="margin-left: 2ch; color: var(--fg)">${escapeHtml(cmd)}</div>` : ''}
-                    ${buttons}
-                `;
-
-                pendingApprovals.set(event.call_id, el);
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Apply patch approval request
-            if (event.type === 'apply_patch_approval_request') {
-                setActivity('awaiting approval...');
-                const fileCount = Object.keys(event.changes || {}).length;
-
-                const el = document.createElement('div');
-                el.className = 'msg tool pending';
-
-                const buttons = `<div class="approval-buttons">
-                    <button class="btn-approve" onclick="approve('${event.call_id}')">Approve</button>
-                    <button class="btn-reject" onclick="abort('${event.call_id}')">Reject</button>
-                </div>`;
-
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">?</span>
-                        <div class="msg-content tool-header">
-                            <span class="tool-name">Edit</span>
-                            <span class="tool-cmd">${fileCount} file(s)</span>
-                        </div>
-                    </div>
-                    ${buttons}
-                `;
-
-                pendingApprovals.set(event.call_id, el);
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Session configured
-            if (event.type === 'session_configured') {
-                const el = document.createElement('div');
-                el.className = 'msg';
-                el.style.color = 'var(--dim)';
-                el.style.fontSize = '12px';
-                el.style.margin = '8px 0';
-                el.textContent = `Workspace: ${event.cwd}`;
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Error
-            if (event.type === 'error') {
-                const el = createMsg('error', '✗', `<span style="color: var(--red)">${escapeHtml(event.message)}</span>`);
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                setActivity('');
-                return;
-            }
-
-            // Task started - just update activity
-            if (event.type === 'task_started') {
-                setActivity('working...');
-                return;
-            }
-
-            // MCP tool call begin
-            if (event.type === 'mcp_tool_call_begin') {
-                setActivity('running...');
-                const inv = event.invocation || {};
-                const toolName = inv.tool || 'mcp';
-                const serverName = inv.server || '';
-
-                const el = document.createElement('div');
-                el.className = 'msg tool pending';
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">•</span>
-                        <div class="msg-content tool-header">
-                            <span class="tool-name">${escapeHtml(toolName)}</span>
-                            ${serverName ? `<span class="tool-cmd">(${escapeHtml(serverName)})</span>` : ''}
-                        </div>
-                    </div>
-                `;
-                if (event.call_id) {
-                    pendingTools.set(event.call_id, { el, toolName, serverName });
+                case 'view_image_tool_call': {
+                    const el = createMsgContainer('tool');
+                    appendMsgLine(el, '•', escapeHtml('Viewed Image'));
+                    appendMsgLine(el, '  └', escapeHtml(event.path));
+                    appendMsg(el);
+                    return;
                 }
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // MCP tool call end
-            if (event.type === 'mcp_tool_call_end') {
-                setActivity('');
-                const inv = event.invocation || {};
-                const toolName = inv.tool || 'mcp';
-                const serverName = inv.server || '';
-                const success = event.result && !event.result.Err && !(event.result.Ok && event.result.Ok.is_error);
-                const prefix = success ? '✔' : '✗';
-                const cls = success ? 'success' : 'failed';
-
-                // Try to update existing element
-                const pending = pendingTools.get(event.call_id);
-                if (pending) {
-                    const el = pending.el;
-                    el.className = `msg tool ${cls}`;
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">${prefix}</span>
-                            <div class="msg-content tool-header">
-                                <span class="tool-name">${escapeHtml(pending.toolName)}</span>
-                                ${pending.serverName ? `<span class="tool-cmd">(${escapeHtml(pending.serverName)})</span>` : ''}
-                            </div>
-                        </div>
-                    `;
-                    pendingTools.delete(event.call_id);
-                } else {
-                    const el = document.createElement('div');
-                    el.className = `msg tool ${cls}`;
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">${prefix}</span>
-                            <div class="msg-content tool-header">
-                                <span class="tool-name">${escapeHtml(toolName)}</span>
-                                ${serverName ? `<span class="tool-cmd">(${escapeHtml(serverName)})</span>` : ''}
-                            </div>
-                        </div>
-                    `;
-                    eventsEl.appendChild(el);
+                case 'mcp_tool_call_begin': {
+                    handleMcpBegin(event);
+                    return;
                 }
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Web search begin
-            if (event.type === 'web_search_begin') {
-                setActivity('searching...');
-                const el = document.createElement('div');
-                el.className = 'msg tool pending';
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">•</span>
-                        <div class="msg-content tool-header">
-                            <span class="tool-name">Web search</span>
-                        </div>
-                    </div>
-                `;
-                if (event.call_id) {
-                    pendingTools.set(event.call_id, { el, type: 'web_search' });
+                case 'mcp_tool_call_end': {
+                    handleMcpEnd(event);
+                    return;
                 }
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Web search end
-            if (event.type === 'web_search_end') {
-                setActivity('');
-                const query = event.query || '';
-                const queryPreview = query.length > 50 ? query.slice(0, 47) + '...' : query;
-
-                const pending = pendingTools.get(event.call_id);
-                if (pending) {
-                    const el = pending.el;
-                    el.className = 'msg tool success';
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">✔</span>
-                            <div class="msg-content tool-header">
-                                <span class="tool-name">Web search</span>
-                                ${query ? `<span class="tool-cmd">${escapeHtml(queryPreview)}</span>` : ''}
-                            </div>
-                        </div>
-                    `;
-                    pendingTools.delete(event.call_id);
-                } else {
-                    const el = document.createElement('div');
-                    el.className = 'msg tool success';
-                    el.innerHTML = `
-                        <div class="msg-line">
-                            <span class="msg-prefix">✔</span>
-                            <div class="msg-content tool-header">
-                                <span class="tool-name">Web search</span>
-                                ${query ? `<span class="tool-cmd">${escapeHtml(queryPreview)}</span>` : ''}
-                            </div>
-                        </div>
-                    `;
-                    eventsEl.appendChild(el);
+                case 'web_search_end': {
+                    const el = createMsgContainer('tool');
+                    appendMsgLine(el, '•', escapeHtml(`Searched ${event.query}`));
+                    appendMsg(el);
+                    return;
                 }
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Warning event
-            if (event.type === 'warning') {
-                const el = createMsg('warning', '⚠', `<span style="color: var(--yellow)">${escapeHtml(event.message)}</span>`);
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Stream error
-            if (event.type === 'stream_error') {
-                const el = createMsg('error', '!', `<span style="color: var(--yellow)">${escapeHtml(event.message)}</span>`);
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Background event
-            if (event.type === 'background_event') {
-                const el = document.createElement('div');
-                el.className = 'msg';
-                el.style.color = 'var(--dim)';
-                el.style.fontSize = '12px';
-                el.textContent = event.message;
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Turn aborted
-            if (event.type === 'turn_aborted') {
-                setActivity('');
-                const reason = event.reason || 'interrupted';
-                const el = document.createElement('div');
-                el.className = 'msg';
-                el.style.color = 'var(--dim)';
-                el.style.fontStyle = 'italic';
-                el.textContent = `[${reason}]`;
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Context compacted
-            if (event.type === 'context_compacted') {
-                const el = document.createElement('div');
-                el.className = 'msg';
-                el.style.color = 'var(--dim)';
-                el.style.fontSize = '12px';
-                el.textContent = '[context compacted]';
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
-            }
-
-            // Token count - update status bar
-            if (event.type === 'token_count' && event.info) {
-                const info = event.info;
-                const total = info.total_token_usage;
-                const window = info.model_context_window;
-                if (total && window) {
-                    const pct = Math.round((total.total_tokens / window) * 100);
-                    activityEl.textContent = `${pct}% context`;
-                    activityEl.className = pct > 80 ? 'working' : '';
+                case 'mcp_list_tools_response': {
+                    appendMcpTools(event);
+                    return;
                 }
-                return;
-            }
-
-            // Undo started
-            if (event.type === 'undo_started') {
-                setActivity('undoing...');
-                return;
-            }
-
-            // Undo completed
-            if (event.type === 'undo_completed') {
-                setActivity('');
-                const msg = event.success ? 'Undo complete' : 'Undo failed';
-                const el = document.createElement('div');
-                el.className = 'msg';
-                el.style.color = event.success ? 'var(--dim)' : 'var(--red)';
-                el.style.fontSize = '12px';
-                el.textContent = event.message || msg;
-                eventsEl.appendChild(el);
-                eventsEl.scrollTop = eventsEl.scrollHeight;
-                return;
+                case 'mcp_startup_update': {
+                    mcpStartupStatus.set(event.server, event.status);
+                    if (event.status && event.status.state === 'failed' && event.status.error) {
+                        appendSimpleMessage('⚠', event.status.error, 'warning');
+                    }
+                    updateMcpStartupActivity();
+                    return;
+                }
+                case 'mcp_startup_complete': {
+                    if (Array.isArray(event.failed) && event.failed.length > 0) {
+                        const failed = event.failed.map(item => item.server).join(', ');
+                        appendSimpleMessage('⚠', `MCP startup incomplete (failed: ${failed})`, 'warning');
+                    }
+                    if (Array.isArray(event.cancelled) && event.cancelled.length > 0) {
+                        appendSimpleMessage(
+                            '⚠',
+                            `MCP startup interrupted. The following servers were not initialized: ${event.cancelled.join(', ')}`,
+                            'warning'
+                        );
+                    }
+                    mcpStartupStatus.clear();
+                    setActivity('');
+                    return;
+                }
+                case 'deprecation_notice': {
+                    const el = createMsgContainer('warning');
+                    appendMsgLine(el, '⚠', escapeHtml(event.summary || 'Deprecated'));
+                    if (event.details) {
+                        appendMsgLine(el, '  ', escapeHtml(event.details));
+                    }
+                    appendMsg(el);
+                    return;
+                }
+                case 'undo_started': {
+                    setActivity(event.message || 'Undo in progress...');
+                    return;
+                }
+                case 'undo_completed': {
+                    setActivity('');
+                    const message = event.message || (event.success ? 'Undo completed successfully.' : 'Undo failed.');
+                    appendSimpleMessage(event.success ? '•' : '■', message, event.success ? 'info' : 'error');
+                    return;
+                }
+                case 'background_event': {
+                    setActivity(event.message || '');
+                    return;
+                }
+                case 'stream_error': {
+                    setActivity(event.message || '');
+                    return;
+                }
+                case 'entered_review_mode': {
+                    const hint = event.user_facing_hint || 'review';
+                    appendReviewStatus(`>> Code review started: ${hint} <<`);
+                    return;
+                }
+                case 'exited_review_mode': {
+                    const output = event.review_output;
+                    if (output && Array.isArray(output.findings) && output.findings.length === 0) {
+                        const explanation = (output.overall_explanation || '').trim();
+                        if (explanation) {
+                            appendAgentMessage(explanation);
+                        } else {
+                            appendSimpleMessage('■', 'Reviewer failed to output a response.', 'error');
+                        }
+                    }
+                    appendReviewStatus('<< Code review finished >>');
+                    return;
+                }
+                default:
+                    return;
             }
         }
 

@@ -4,6 +4,7 @@
 
 use codex_protocol::protocol::EventMsg;
 use serde::Serialize;
+use std::sync::RwLock;
 
 /// Event envelope wrapping EventMsg with metadata
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +42,46 @@ impl WebEventEnvelope {
 
 /// Type alias for WebSocket broadcasting
 pub type ServerEvent = WebEventEnvelope;
+
+/// Simple ring buffer for event storage
+pub struct EventLog {
+    events: RwLock<Vec<ServerEvent>>,
+    capacity: usize,
+}
+
+impl EventLog {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            events: RwLock::new(Vec::with_capacity(capacity)),
+            capacity,
+        }
+    }
+
+    /// Add an event to the log
+    pub fn push(&self, event: ServerEvent) {
+        let mut events = self.events.write().unwrap_or_else(|err| {
+            log::warn!("Event log lock poisoned: {err:?}");
+            err.into_inner()
+        });
+        if events.len() >= self.capacity {
+            events.remove(0);
+        }
+        events.push(event);
+    }
+
+    /// Get all events since a given sequence number
+    pub fn get_since(&self, since_seq: u64) -> Vec<ServerEvent> {
+        let events = self.events.read().unwrap_or_else(|err| {
+            log::warn!("Event log lock poisoned: {err:?}");
+            err.into_inner()
+        });
+        events
+            .iter()
+            .filter(|e| e.seq > since_seq)
+            .cloned()
+            .collect()
+    }
+}
 
 #[cfg(test)]
 mod tests {

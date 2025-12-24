@@ -50,8 +50,8 @@ mod server;
 mod websocket;
 
 pub use api::AppState;
-pub use api::EventLog;
 pub use event_mapper::wrap_event_msg;
+pub use events::EventLog;
 pub use events::ServerEvent;
 pub use events::WebEventEnvelope;
 pub use server::WebServer;

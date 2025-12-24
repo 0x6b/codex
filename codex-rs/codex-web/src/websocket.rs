@@ -19,6 +19,7 @@ use tokio::sync::RwLock;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 
+use crate::events::EventLog;
 use crate::events::ServerEvent;
 
 /// Type of pending approval
@@ -47,6 +48,8 @@ pub struct WebSocketState {
     pub op_tx: Option<mpsc::UnboundedSender<Op>>,
     /// Pending approvals awaiting user decision
     pub pending_approvals: Arc<RwLock<HashMap<String, PendingApproval>>>,
+    /// Event log for transcript replay
+    event_log: EventLog,
 }
 
 impl WebSocketState {
@@ -57,6 +60,7 @@ impl WebSocketState {
             event_tx,
             op_tx: None,
             pending_approvals: Arc::new(RwLock::new(HashMap::new())),
+            event_log: EventLog::new(1000),
         }
     }
 
@@ -67,6 +71,7 @@ impl WebSocketState {
             event_tx,
             op_tx: Some(op_tx),
             pending_approvals: Arc::new(RwLock::new(HashMap::new())),
+            event_log: EventLog::new(1000),
         }
     }
 
@@ -77,8 +82,15 @@ impl WebSocketState {
 
     /// Broadcast an event to all connected clients
     pub fn broadcast(&self, event: ServerEvent) {
+        self.register_pending_approval(&event);
+        self.event_log.push(event.clone());
         // Ignore send errors (no receivers)
         let _ = self.event_tx.send(event);
+    }
+
+    /// Get the event log for transcript queries
+    pub fn event_log(&self) -> &EventLog {
+        &self.event_log
     }
 
     /// Register a pending approval
@@ -90,6 +102,39 @@ impl WebSocketState {
                 call_id,
             },
         );
+    }
+
+    fn register_pending_approval(&self, event: &ServerEvent) {
+        let (call_id, approval_type) = match &event.event {
+            codex_protocol::protocol::EventMsg::ExecApprovalRequest(ev) => {
+                (ev.call_id.clone(), ApprovalType::Exec)
+            }
+            codex_protocol::protocol::EventMsg::ApplyPatchApprovalRequest(ev) => {
+                (ev.call_id.clone(), ApprovalType::Patch)
+            }
+            _ => return,
+        };
+
+        if let Ok(mut approvals) = self.pending_approvals.try_write() {
+            approvals.insert(
+                call_id.clone(),
+                PendingApproval {
+                    approval_type,
+                    call_id,
+                },
+            );
+        } else {
+            let approvals = Arc::clone(&self.pending_approvals);
+            tokio::spawn(async move {
+                approvals.write().await.insert(
+                    call_id.clone(),
+                    PendingApproval {
+                        approval_type,
+                        call_id,
+                    },
+                );
+            });
+        }
     }
 
     /// Send an operation to Codex

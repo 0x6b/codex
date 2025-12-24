@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
 
+use crate::events::EventLog;
 use crate::events::ServerEvent;
 use crate::websocket::WebSocketState;
 
@@ -237,7 +238,10 @@ pub async fn get_transcript(
     let since_seq = query.since_seq.unwrap_or(0);
 
     // Get events from the event log
-    let events = state.event_log.get_since(since_seq);
+    let events = match &state.ws_state {
+        Some(ws_state) => ws_state.event_log().get_since(since_seq),
+        None => state.event_log.get_since(since_seq),
+    };
 
     Json(events)
 }
@@ -273,46 +277,6 @@ impl AppState {
             event_log: EventLog::new(1000),
             ws_state: Some(ws_state),
         }
-    }
-}
-
-/// Simple ring buffer for event storage
-pub struct EventLog {
-    events: std::sync::RwLock<Vec<ServerEvent>>,
-    capacity: usize,
-}
-
-impl EventLog {
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            events: std::sync::RwLock::new(Vec::with_capacity(capacity)),
-            capacity,
-        }
-    }
-
-    /// Add an event to the log
-    pub fn push(&self, event: ServerEvent) {
-        let mut events = self.events.write().unwrap_or_else(|err| {
-            log::warn!("Event log lock poisoned: {err:?}");
-            err.into_inner()
-        });
-        if events.len() >= self.capacity {
-            events.remove(0);
-        }
-        events.push(event);
-    }
-
-    /// Get all events since a given sequence number
-    pub fn get_since(&self, since_seq: u64) -> Vec<ServerEvent> {
-        let events = self.events.read().unwrap_or_else(|err| {
-            log::warn!("Event log lock poisoned: {err:?}");
-            err.into_inner()
-        });
-        events
-            .iter()
-            .filter(|e| e.seq > since_seq)
-            .cloned()
-            .collect()
     }
 }
 
