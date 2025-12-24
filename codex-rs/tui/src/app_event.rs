@@ -190,17 +190,18 @@ pub enum AppEvent {
 
     /// Request to start a WireGuard tunnel for /serve command.
     /// This will temporarily suspend the TUI for sudo password prompt.
-    StartTunnel {
-        /// Web server port to include in tunnel config
-        web_port: u16,
-    },
+    StartTunnel,
 
     /// Tunnel started successfully with configuration.
     TunnelStarted {
         /// WireGuard interface IP
         wg_ip: String,
-        /// Web UI URL
-        web_url: String,
+        /// WireGuard listen port
+        listen_port: u16,
+        /// Server's public key
+        server_pubkey: String,
+        /// Complete WireGuard client config for display
+        client_config: String,
     },
 
     /// Tunnel failed to start.

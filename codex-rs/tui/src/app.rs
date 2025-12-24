@@ -321,6 +321,9 @@ pub(crate) struct App {
 
     // One-shot suppression of the next world-writable scan after user confirmation.
     skip_world_writable_scan_once: bool,
+
+    /// PID of the running tunnel process (to kill on exit)
+    tunnel_pid: Option<u32>,
 }
 
 /// Tunnel configuration received from codex-tunnel
@@ -335,15 +338,20 @@ pub struct TunnelConfig {
     pub server_pubkey: String,
     /// Ready-to-use WireGuard client config
     pub client_config: String,
-    /// Web UI URL
-    pub web_url: String,
+}
+
+/// Result of spawning tunnel - includes child handle for cleanup
+struct TunnelSpawnResult {
+    config: TunnelConfig,
+    child_pid: u32,
 }
 
 /// Spawn the codex-tunnel helper with terminal suspension for sudo prompt.
 ///
 /// This temporarily restores the terminal to allow the user to enter their
 /// sudo password, then resumes the TUI after the tunnel is started.
-async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result<TunnelConfig> {
+/// Returns the config and child PID so the tunnel can be killed on exit.
+async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui) -> Result<TunnelSpawnResult> {
     use std::io::BufRead;
     use std::io::BufReader;
     use std::io::Write;
@@ -359,55 +367,12 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result
     let _ = writeln!(stderr, "\n[Suspending TUI for tunnel setup...]\n");
     let _ = stderr.flush();
 
-    // Create pipe for parent death detection
-    // When TUI process exits, the write-end closes, tunnel detects EOF
-    #[cfg(unix)]
-    let (parent_fd_arg, _read_fd_guard) = {
-        use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
-
-        let (read_fd, write_fd) = {
-            let mut fds = [0i32; 2];
-            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-                return Err(color_eyre::eyre::eyre!(
-                    "Failed to create pipe: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
-        };
-
-        // Clear close-on-exec on read end so sudo/tunnel inherits it
-        unsafe {
-            let flags = libc::fcntl(read_fd.as_raw_fd(), libc::F_GETFD);
-            if flags != -1 {
-                libc::fcntl(read_fd.as_raw_fd(), libc::F_SETFD, flags & !libc::FD_CLOEXEC);
-            }
-        }
-
-        let read_fd_num = read_fd.as_raw_fd();
-
-        // Leak write-end so it stays open until process exits
-        // When process exits, OS closes it, tunnel detects EOF
-        let _ = write_fd.into_raw_fd();
-
-        (read_fd_num.to_string(), read_fd)
-    };
-
-    // Spawn sudo codex-tunnel
-    let mut args = vec![
+    // Spawn sudo codex-tunnel (no --parent-fd, we'll kill it on exit)
+    let args = vec![
         tunnel_path.to_string_lossy().to_string(),
         "up".to_string(),
         "--json".to_string(),
-        "--qr".to_string(),
-        "--web-port".to_string(),
-        web_port.to_string(),
     ];
-
-    #[cfg(unix)]
-    {
-        args.push("--parent-fd".to_string());
-        args.push(parent_fd_arg);
-    }
 
     let mut child = Command::new("sudo")
         .args(&args)
@@ -417,9 +382,7 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result
         .spawn()
         .map_err(|e| color_eyre::eyre::eyre!("Failed to spawn sudo: {}", e))?;
 
-    // Close read end in parent - only tunnel needs it
-    #[cfg(unix)]
-    drop(_read_fd_guard);
+    let child_pid = child.id();
 
     // Read JSON config from stdout (single line)
     let stdout = child
@@ -457,7 +420,7 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result
 
     let _ = writeln!(stderr, "\n[Resuming TUI...]\n");
 
-    Ok(config)
+    Ok(TunnelSpawnResult { config, child_pid })
 }
 
 /// Find the codex-tunnel binary
@@ -620,6 +583,7 @@ impl App {
             pending_update_action: None,
             suppress_shutdown_complete: false,
             skip_world_writable_scan_once: false,
+            tunnel_pid: None,
         };
 
         // On startup, if Agent mode (workspace-write) or ReadOnly is active, warn about world-writable dirs on Windows.
@@ -672,6 +636,20 @@ impl App {
             }
         } {}
         tui.terminal.clear()?;
+
+        // Kill tunnel process if running
+        if let Some(pid) = app.tunnel_pid {
+            tracing::info!(pid, "Killing tunnel process");
+            #[cfg(unix)]
+            {
+                // Send SIGTERM to the sudo process, which will propagate to codex-tunnel
+                // Safety: pid is a valid process ID from std::process::Child::id()
+                unsafe {
+                    libc::kill(pid as i32, libc::SIGTERM);
+                }
+            }
+        }
+
         Ok(AppExitInfo {
             token_usage: app.token_usage(),
             conversation_id: app.chat_widget.conversation_id(),
@@ -1304,13 +1282,17 @@ impl App {
             AppEvent::StartLocalWebServer => {
                 self.chat_widget.start_web_server_local();
             }
-            AppEvent::StartTunnel { web_port } => {
+            AppEvent::StartTunnel => {
                 // Spawn tunnel with terminal suspension for sudo prompt
-                match spawn_tunnel_with_suspend(tui, web_port).await {
-                    Ok(config) => {
+                match spawn_tunnel_with_suspend(tui).await {
+                    Ok(result) => {
+                        // Store tunnel PID for cleanup on exit
+                        self.tunnel_pid = Some(result.child_pid);
                         self.app_event_tx.send(AppEvent::TunnelStarted {
-                            wg_ip: config.wg_ip,
-                            web_url: config.web_url,
+                            wg_ip: result.config.wg_ip,
+                            listen_port: result.config.listen_port,
+                            server_pubkey: result.config.server_pubkey,
+                            client_config: result.config.client_config,
                         });
                     }
                     Err(e) => {
@@ -1320,8 +1302,14 @@ impl App {
                     }
                 }
             }
-            AppEvent::TunnelStarted { wg_ip, web_url } => {
-                self.chat_widget.on_tunnel_started(wg_ip, web_url);
+            AppEvent::TunnelStarted {
+                wg_ip,
+                listen_port,
+                server_pubkey,
+                client_config,
+            } => {
+                self.chat_widget
+                    .on_tunnel_started(wg_ip, listen_port, server_pubkey, client_config);
             }
             AppEvent::TunnelFailed { error } => {
                 self.chat_widget.on_tunnel_failed(error);
@@ -1583,6 +1571,7 @@ mod tests {
             pending_update_action: None,
             suppress_shutdown_complete: false,
             skip_world_writable_scan_once: false,
+            tunnel_pid: None,
         }
     }
 
@@ -1623,6 +1612,7 @@ mod tests {
                 pending_update_action: None,
                 suppress_shutdown_complete: false,
                 skip_world_writable_scan_once: false,
+                tunnel_pid: None,
             },
             rx,
             op_rx,

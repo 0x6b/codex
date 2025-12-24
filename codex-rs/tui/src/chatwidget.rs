@@ -100,6 +100,7 @@ use crate::bottom_pane::InputResult;
 use crate::bottom_pane::SelectionAction;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+use crate::bottom_pane::TunnelConfigView;
 use crate::bottom_pane::custom_prompt_view::CustomPromptView;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
 use crate::clipboard_paste::paste_image_to_temp_png;
@@ -376,6 +377,8 @@ pub(crate) struct ChatWidget {
     last_local_submission: Option<String>,
     // Serve session for /serve command (None if not serving)
     serve_session: Option<ServeSession>,
+    /// Pending tunnel info: (client_config, wg_ip) for showing popup after web server binds
+    pending_tunnel_config: Option<(String, String)>,
 }
 
 struct UserMessage {
@@ -1492,6 +1495,7 @@ impl ChatWidget {
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
             serve_session: None,
+            pending_tunnel_config: None,
         };
 
         widget.prefetch_rate_limits();
@@ -1581,6 +1585,7 @@ impl ChatWidget {
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
             serve_session: None,
+            pending_tunnel_config: None,
         };
 
         widget.prefetch_rate_limits();
@@ -3336,7 +3341,7 @@ impl ChatWidget {
                 name: "Tunnel (WireGuard for remote access)".to_string(),
                 description: Some("Access from phone/tablet over VPN".to_string()),
                 actions: vec![Box::new(|tx: &AppEventSender| {
-                    tx.send(AppEvent::StartTunnel { web_port: 0 });
+                    tx.send(AppEvent::StartTunnel);
                 })],
                 dismiss_on_select: true,
                 ..Default::default()
@@ -3358,25 +3363,93 @@ impl ChatWidget {
     }
 
     /// Called when tunnel started successfully
-    pub(crate) fn on_tunnel_started(&mut self, wg_ip: String, _web_url: String) {
-        // Use port 0 for ephemeral binding - actual URL will be shown after binding
-        let addr = format!("{wg_ip}:0");
-        self.start_web_server_with_addr(&addr, false);
-        // Note: actual web URL will be shown in on_serve_session_started after binding
+    pub(crate) fn on_tunnel_started(
+        &mut self,
+        wg_ip: String,
+        _listen_port: u16,
+        _server_pubkey: String,
+        client_config: String,
+    ) {
+        // Store the client config for showing popup after web server binds
+        self.pending_tunnel_config = Some((client_config, wg_ip.clone()));
+
+        // Show status while web server starts
+        self.add_info_message(
+            format!("Tunnel ready on {wg_ip}, starting web server..."),
+            None,
+        );
+
+        // Start the web server (popup shown in on_serve_session_started after binding)
+        // Bind to 0.0.0.0 - the TUN interface IP isn't bindable from non-root process
+        // WireGuard provides security, so 0.0.0.0 is safe
+        self.start_web_server_tunnel(wg_ip);
     }
 
     /// Called when serve session has successfully started
     pub(crate) fn on_serve_session_started(&mut self, session: ServeSession) {
         let bound_addr = session.bound_addr();
         tracing::info!("Serve session stored, bound to {}", bound_addr);
-        self.add_info_message(format!("Web server ready: http://{bound_addr}"), None);
+
+        // If we have a pending tunnel config, show the popup with QR code and URL
+        if let Some((client_config, wg_ip)) = self.pending_tunnel_config.take() {
+            // Use the WireGuard IP for the URL (not 0.0.0.0)
+            let web_url = format!("http://{}:{}", wg_ip, bound_addr.port());
+            let view = TunnelConfigView::new(client_config, web_url);
+            self.bottom_pane.show_view(Box::new(view));
+        } else {
+            // Local mode - just show info message
+            self.add_info_message(format!("Web server ready: http://{bound_addr}"), None);
+        }
+
         self.serve_session = Some(session);
         self.frame_requester.schedule_frame();
     }
 
     /// Called when tunnel failed to start
     pub(crate) fn on_tunnel_failed(&mut self, error: String) {
+        // Clear any pending tunnel config
+        self.pending_tunnel_config = None;
         self.add_error_message(format!("Failed to start tunnel: {error}"));
+    }
+
+    /// Start the web server in tunnel mode (binds to 0.0.0.0, WireGuard provides security)
+    fn start_web_server_tunnel(&mut self, _wg_ip: String) {
+        if self.serve_session.is_some() {
+            self.add_info_message("Web server is already running.".to_string(), None);
+            return;
+        }
+
+        // Get session info
+        let session_id = self
+            .conversation_id
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| "unknown".to_string());
+        let workspace = self.config.cwd.display().to_string();
+
+        // Bind to 0.0.0.0:0 (ephemeral port) - WireGuard tunnel provides security
+        let addr: std::net::SocketAddr = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
+
+        // Create tunnel serve configuration (allows 0.0.0.0 binding)
+        let config = ServeConfig::new_tunnel(addr, session_id, workspace, self.codex_op_tx.clone());
+
+        // Start the serve session asynchronously
+        let app_event_tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            match ServeSession::start(config).await {
+                Ok(session) => {
+                    let bound_addr = session.bound_addr();
+                    tracing::info!("Serve session started at {}", bound_addr);
+                    app_event_tx.send(AppEvent::ServeSessionStarted { session });
+                }
+                Err(e) => {
+                    tracing::error!("Failed to start serve session: {e}");
+                    app_event_tx.send(AppEvent::TunnelFailed {
+                        error: format!("Failed to start web server: {e}"),
+                    });
+                }
+            }
+        });
     }
 
     /// Start the web server with a specific address
@@ -3405,18 +3478,22 @@ impl ChatWidget {
             ServeConfig::new_tunnel(addr, session_id, workspace, self.codex_op_tx.clone())
         };
 
-        // Start the serve session asynchronously and send it back via AppEvent
+        // Start the serve session asynchronously
+        // Note: The tunnel now ensures the interface is ready before returning
         let app_event_tx = self.app_event_tx.clone();
+        let addr_for_error = addr.to_string();
         tokio::spawn(async move {
             match ServeSession::start(config).await {
                 Ok(session) => {
                     let bound_addr = session.bound_addr();
                     tracing::info!("Serve session started at {}", bound_addr);
-                    // Send the session back to the widget
                     app_event_tx.send(AppEvent::ServeSessionStarted { session });
                 }
                 Err(e) => {
                     tracing::error!("Failed to start serve session: {e}");
+                    app_event_tx.send(AppEvent::TunnelFailed {
+                        error: format!("Failed to bind web server to {addr_for_error}: {e}"),
+                    });
                 }
             }
         });

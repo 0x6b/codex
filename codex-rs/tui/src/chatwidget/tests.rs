@@ -410,6 +410,7 @@ async fn make_chatwidget_manual(
         external_editor_state: ExternalEditorState::Closed,
         last_local_submission: None,
         serve_session: None,
+        pending_tunnel_config: None,
     };
     (widget, rx, op_rx)
 }

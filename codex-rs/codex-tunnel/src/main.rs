@@ -32,7 +32,6 @@ mod interface;
 #[cfg(target_os = "macos")]
 mod macos_tun;
 mod network;
-mod qr;
 mod wireguard;
 
 use config::generate_client_config;
@@ -58,10 +57,6 @@ enum Command {
         #[arg(long)]
         json: bool,
 
-        /// Display QR code for easy phone setup
-        #[arg(long)]
-        qr: bool,
-
         /// WireGuard listen port (0 = ephemeral)
         #[arg(long, default_value = "0")]
         port: u16,
@@ -73,10 +68,6 @@ enum Command {
         /// Reachable endpoint for clients (auto-detected if not specified)
         #[arg(long)]
         endpoint: Option<String>,
-
-        /// Web server port (for constructing web_url in config)
-        #[arg(long, default_value = "8080")]
-        web_port: u16,
 
         /// File descriptor to monitor for parent process death
         /// When this FD becomes readable (EOF), the tunnel shuts down
@@ -102,9 +93,6 @@ struct TunnelConfig {
 
     /// Ready-to-use WireGuard client config (for phone)
     client_config: String,
-
-    /// Web UI URL
-    web_url: String,
 }
 
 #[tokio::main]
@@ -121,16 +109,12 @@ async fn main() {
     match cli.command {
         Command::Up {
             json,
-            qr,
             port,
             address,
             endpoint,
-            web_port,
             parent_fd,
         } => {
-            if let Err(e) =
-                run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port, parent_fd).await
-            {
+            if let Err(e) = run_tunnel(json, port, &address, endpoint.as_deref(), parent_fd).await {
                 eprintln!("codex-tunnel: error: {e}");
                 std::process::exit(1);
             }
@@ -144,11 +128,9 @@ async fn main() {
 
 async fn run_tunnel(
     json: bool,
-    show_qr: bool,
     port: u16,
     address: &str,
     endpoint: Option<&str>,
-    web_port: u16,
     parent_fd: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Must be root
@@ -210,29 +192,13 @@ async fn run_tunnel(
             wg_ip: wg_ip.clone(),
             listen_port: actual_port,
             server_pubkey: wg_config.server_pubkey_base64(),
-            client_config: client_config.clone(),
-            web_url: format!("http://{wg_ip}:{web_port}"),
+            client_config,
         };
 
         // JSON to stdout (single line) - only JSON goes to stdout
         let config_json = serde_json::to_string(&config)
             .map_err(|e| format!("JSON serialization failed: {e}"))?;
         println!("{config_json}");
-    }
-
-    // 6. Display QR codes (if requested)
-    if show_qr {
-        // WireGuard config QR (for setting up tunnel)
-        if let Err(e) = qr::print_qr_code(&client_config) {
-            log::warn!("Failed to print WireGuard QR code: {e}");
-        }
-
-        // Web URL QR (for opening in browser after tunnel is connected)
-        let web_url = format!("http://{wg_ip}:{web_port}");
-        if let Err(e) = qr::print_qr_code_with_header(&web_url, "Scan this QR code to open Web UI:")
-        {
-            log::warn!("Failed to print Web URL QR code: {e}");
-        }
     }
 
     log::info!("Tunnel ready, waiting for connections...");

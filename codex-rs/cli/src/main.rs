@@ -162,10 +162,6 @@ struct ServeCommand {
     #[arg(long)]
     pub endpoint: Option<String>,
 
-    /// Skip QR code display
-    #[arg(long)]
-    pub no_qr: bool,
-
     /// Local mode: bind to localhost without WireGuard tunnel (for testing)
     #[arg(long)]
     pub local: bool,

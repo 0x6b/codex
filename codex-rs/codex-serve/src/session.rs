@@ -51,6 +51,8 @@ impl ServeSession {
         // Create web server configuration
         let web_config = if config.allow_localhost {
             WebServerConfig::new_local(config.bind_addr)
+        } else if config.allow_unspecified {
+            WebServerConfig::new_tunnel(config.bind_addr)
         } else {
             WebServerConfig::new(config.bind_addr)
         };

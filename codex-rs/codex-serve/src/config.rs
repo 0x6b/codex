@@ -12,6 +12,8 @@ pub struct ServeConfig {
     pub bind_addr: SocketAddr,
     /// Allow binding to localhost (for local development)
     pub allow_localhost: bool,
+    /// Allow binding to 0.0.0.0 (for tunnel mode where WireGuard provides security)
+    pub allow_unspecified: bool,
     /// Session identifier
     pub session_id: String,
     /// Workspace directory path
@@ -25,6 +27,7 @@ impl ServeConfig {
     pub fn new(
         bind_addr: SocketAddr,
         allow_localhost: bool,
+        allow_unspecified: bool,
         session_id: String,
         workspace: String,
         op_tx: mpsc::UnboundedSender<Op>,
@@ -32,6 +35,7 @@ impl ServeConfig {
         Self {
             bind_addr,
             allow_localhost,
+            allow_unspecified,
             session_id,
             workspace,
             op_tx,
@@ -45,17 +49,17 @@ impl ServeConfig {
         workspace: String,
         op_tx: mpsc::UnboundedSender<Op>,
     ) -> Self {
-        Self::new(bind_addr, true, session_id, workspace, op_tx)
+        Self::new(bind_addr, true, false, session_id, workspace, op_tx)
     }
 
-    /// Create a configuration for tunnel serving (WireGuard interface)
+    /// Create a configuration for tunnel serving (binds to 0.0.0.0, WireGuard provides security)
     pub fn new_tunnel(
         bind_addr: SocketAddr,
         session_id: String,
         workspace: String,
         op_tx: mpsc::UnboundedSender<Op>,
     ) -> Self {
-        Self::new(bind_addr, false, session_id, workspace, op_tx)
+        Self::new(bind_addr, false, true, session_id, workspace, op_tx)
     }
 }
 

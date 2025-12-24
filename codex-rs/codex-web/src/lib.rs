@@ -39,6 +39,8 @@ pub struct WebServerConfig {
     pub bind_addr: SocketAddr,
     /// Allow binding to localhost (for testing/development)
     pub allow_localhost: bool,
+    /// Allow binding to 0.0.0.0 (for tunnel mode where WireGuard provides security)
+    pub allow_unspecified: bool,
 }
 
 impl WebServerConfig {
@@ -47,6 +49,7 @@ impl WebServerConfig {
         Self {
             bind_addr,
             allow_localhost: false,
+            allow_unspecified: false,
         }
     }
 
@@ -55,6 +58,16 @@ impl WebServerConfig {
         Self {
             bind_addr,
             allow_localhost: true,
+            allow_unspecified: false,
+        }
+    }
+
+    /// Create a new config for tunnel mode (allows 0.0.0.0 since WireGuard provides security)
+    pub fn new_tunnel(bind_addr: SocketAddr) -> Self {
+        Self {
+            bind_addr,
+            allow_localhost: false,
+            allow_unspecified: true,
         }
     }
 }

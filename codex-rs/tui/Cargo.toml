@@ -55,6 +55,7 @@ lazy_static = { workspace = true }
 mcp-types = { workspace = true }
 pathdiff = { workspace = true }
 pulldown-cmark = { workspace = true }
+qrcode = "0.14"
 rand = { workspace = true }
 ratatui = { workspace = true, features = [
     "scrolling-regions",

@@ -35,8 +35,15 @@ use crate::ServeCommand;
 pub struct TunnelConfig {
     /// WireGuard interface IP
     pub wg_ip: String,
-    /// Web UI URL
-    pub web_url: String,
+    /// WireGuard listen port (deserialized but not used in CLI)
+    #[allow(dead_code)]
+    pub listen_port: u16,
+    /// Server's public key (deserialized but not used in CLI)
+    #[allow(dead_code)]
+    pub server_pubkey: String,
+    /// Ready-to-use WireGuard client config (deserialized but not used in CLI)
+    #[allow(dead_code)]
+    pub client_config: String,
 }
 
 /// Active tunnel process handle
@@ -88,15 +95,9 @@ impl TunnelHandle {
             "--json".to_string(),
             "--port".to_string(),
             cmd.port.to_string(),
-            "--web-port".to_string(),
-            cmd.web_port.to_string(),
             "--parent-fd".to_string(),
             read_fd_num.to_string(),
         ];
-
-        if !cmd.no_qr {
-            args.push("--qr".to_string());
-        }
 
         if let Some(ref endpoint) = cmd.endpoint {
             args.push("--endpoint".to_string());
@@ -139,7 +140,7 @@ impl TunnelHandle {
             anyhow::anyhow!("Failed to parse tunnel config: {e}\nJSON: {json_line}")
         })?;
 
-        eprintln!("Tunnel ready: {}", config.web_url);
+        eprintln!("Tunnel ready on {}", config.wg_ip);
 
         Ok(Self {
             child,

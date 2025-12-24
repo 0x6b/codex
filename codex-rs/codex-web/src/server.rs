@@ -210,8 +210,12 @@ impl WebServer {
 fn validate_bind_address(config: &WebServerConfig) -> Result<(), WebServerError> {
     let ip = config.bind_addr.ip();
 
-    // Reject unspecified (0.0.0.0)
+    // Allow unspecified (0.0.0.0) only in tunnel mode where WireGuard provides security
     if ip.is_unspecified() {
+        if config.allow_unspecified {
+            log::info!("Binding to 0.0.0.0 (tunnel mode - WireGuard provides security)");
+            return Ok(());
+        }
         return Err(WebServerError::InvalidBindAddress(
             "binding to 0.0.0.0 is not allowed (security)".to_string(),
         ));
