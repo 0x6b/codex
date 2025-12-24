@@ -342,10 +342,9 @@
 
         let ws = null;
         let pendingApprovals = new Map();
+        let pendingTools = new Map(); // Track tool calls by ID for begin/end pairing
         let currentResponseEl = null;
         let currentResponseText = '';
-        let currentThinkingEl = null;
-        let currentThinkingText = '';
         let lastSubmittedContent = null;
 
         marked.setOptions({ breaks: true, gfm: true });
@@ -582,6 +581,9 @@
                     </div>
                 `;
                 el.dataset.toolId = event.call_id || '';
+                if (event.call_id) {
+                    pendingTools.set(event.call_id, { el, label, detail });
+                }
                 eventsEl.appendChild(el);
                 eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
@@ -604,10 +606,7 @@
                     output = event.stdout || event.stderr || '';
                 }
 
-                const el = document.createElement('div');
-                el.className = `msg tool ${cls}`;
-
-                // Show output (collapse long output)
+                // Build output HTML (collapse long output)
                 let outputHtml = '';
                 if (output && output.trim()) {
                     const formatted = formatOutput(output, 'bash');
@@ -621,14 +620,35 @@
                     `;
                 }
 
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">${prefix}</span>
-                        <div class="msg-content"><span style="color: var(--dim)">${success ? 'done' : 'failed'}</span></div>
-                    </div>
-                    ${outputHtml}
-                `;
-                eventsEl.appendChild(el);
+                // Try to update existing element from begin event
+                const pending = pendingTools.get(event.call_id);
+                if (pending) {
+                    const el = pending.el;
+                    el.className = `msg tool ${cls}`;
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">${prefix}</span>
+                            <div class="msg-content tool-header">
+                                <span class="tool-name">${escapeHtml(pending.label)}</span>
+                                ${pending.detail ? `<span class="tool-cmd">${escapeHtml(pending.detail.length > 60 ? pending.detail.slice(0, 57) + '...' : pending.detail)}</span>` : ''}
+                            </div>
+                        </div>
+                        ${outputHtml}
+                    `;
+                    pendingTools.delete(event.call_id);
+                } else {
+                    // Fallback: create new element if no begin event was received
+                    const el = document.createElement('div');
+                    el.className = `msg tool ${cls}`;
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">${prefix}</span>
+                            <div class="msg-content"><span style="color: var(--dim)">${success ? 'done' : 'failed'}</span></div>
+                        </div>
+                        ${outputHtml}
+                    `;
+                    eventsEl.appendChild(el);
+                }
                 eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
             }
@@ -647,6 +667,9 @@
                     </div>
                 `;
                 el.dataset.toolId = event.call_id || '';
+                if (event.call_id) {
+                    pendingTools.set(event.call_id, { el, type: 'patch', changes: event.changes });
+                }
                 eventsEl.appendChild(el);
                 eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
@@ -678,15 +701,30 @@
 
                 const summaryHtml = formatFileChanges(changes);
 
-                const el = document.createElement('div');
-                el.className = `msg tool ${cls}`;
-                el.innerHTML = `
-                    <div class="msg-line">
-                        <span class="msg-prefix">${prefix}</span>
-                        <div class="msg-content">${summaryHtml || `<span style="color: var(--dim)">${success ? 'done' : 'failed'}</span>`}</div>
-                    </div>
-                `;
-                eventsEl.appendChild(el);
+                // Try to update existing element from begin event
+                const pending = pendingTools.get(event.call_id);
+                if (pending) {
+                    const el = pending.el;
+                    el.className = `msg tool ${cls}`;
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">${prefix}</span>
+                            <div class="msg-content">${summaryHtml || `<span style="color: var(--dim)">${success ? 'done' : 'failed'}</span>`}</div>
+                        </div>
+                    `;
+                    pendingTools.delete(event.call_id);
+                } else {
+                    // Fallback: create new element if no begin event was received
+                    const el = document.createElement('div');
+                    el.className = `msg tool ${cls}`;
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">${prefix}</span>
+                            <div class="msg-content">${summaryHtml || `<span style="color: var(--dim)">${success ? 'done' : 'failed'}</span>`}</div>
+                        </div>
+                    `;
+                    eventsEl.appendChild(el);
+                }
                 eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
             }
@@ -787,6 +825,221 @@
             // Task started - just update activity
             if (event.type === 'task_started') {
                 setActivity('working...');
+                return;
+            }
+
+            // MCP tool call begin
+            if (event.type === 'mcp_tool_call_begin') {
+                setActivity('running...');
+                const inv = event.invocation || {};
+                const toolName = inv.tool || 'mcp';
+                const serverName = inv.server || '';
+
+                const el = document.createElement('div');
+                el.className = 'msg tool pending';
+                el.innerHTML = `
+                    <div class="msg-line">
+                        <span class="msg-prefix">•</span>
+                        <div class="msg-content tool-header">
+                            <span class="tool-name">${escapeHtml(toolName)}</span>
+                            ${serverName ? `<span class="tool-cmd">(${escapeHtml(serverName)})</span>` : ''}
+                        </div>
+                    </div>
+                `;
+                if (event.call_id) {
+                    pendingTools.set(event.call_id, { el, toolName, serverName });
+                }
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // MCP tool call end
+            if (event.type === 'mcp_tool_call_end') {
+                setActivity('');
+                const inv = event.invocation || {};
+                const toolName = inv.tool || 'mcp';
+                const serverName = inv.server || '';
+                const success = event.result && !event.result.Err && !(event.result.Ok && event.result.Ok.is_error);
+                const prefix = success ? '✔' : '✗';
+                const cls = success ? 'success' : 'failed';
+
+                // Try to update existing element
+                const pending = pendingTools.get(event.call_id);
+                if (pending) {
+                    const el = pending.el;
+                    el.className = `msg tool ${cls}`;
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">${prefix}</span>
+                            <div class="msg-content tool-header">
+                                <span class="tool-name">${escapeHtml(pending.toolName)}</span>
+                                ${pending.serverName ? `<span class="tool-cmd">(${escapeHtml(pending.serverName)})</span>` : ''}
+                            </div>
+                        </div>
+                    `;
+                    pendingTools.delete(event.call_id);
+                } else {
+                    const el = document.createElement('div');
+                    el.className = `msg tool ${cls}`;
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">${prefix}</span>
+                            <div class="msg-content tool-header">
+                                <span class="tool-name">${escapeHtml(toolName)}</span>
+                                ${serverName ? `<span class="tool-cmd">(${escapeHtml(serverName)})</span>` : ''}
+                            </div>
+                        </div>
+                    `;
+                    eventsEl.appendChild(el);
+                }
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Web search begin
+            if (event.type === 'web_search_begin') {
+                setActivity('searching...');
+                const el = document.createElement('div');
+                el.className = 'msg tool pending';
+                el.innerHTML = `
+                    <div class="msg-line">
+                        <span class="msg-prefix">•</span>
+                        <div class="msg-content tool-header">
+                            <span class="tool-name">Web search</span>
+                        </div>
+                    </div>
+                `;
+                if (event.call_id) {
+                    pendingTools.set(event.call_id, { el, type: 'web_search' });
+                }
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Web search end
+            if (event.type === 'web_search_end') {
+                setActivity('');
+                const query = event.query || '';
+                const queryPreview = query.length > 50 ? query.slice(0, 47) + '...' : query;
+
+                const pending = pendingTools.get(event.call_id);
+                if (pending) {
+                    const el = pending.el;
+                    el.className = 'msg tool success';
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">✔</span>
+                            <div class="msg-content tool-header">
+                                <span class="tool-name">Web search</span>
+                                ${query ? `<span class="tool-cmd">${escapeHtml(queryPreview)}</span>` : ''}
+                            </div>
+                        </div>
+                    `;
+                    pendingTools.delete(event.call_id);
+                } else {
+                    const el = document.createElement('div');
+                    el.className = 'msg tool success';
+                    el.innerHTML = `
+                        <div class="msg-line">
+                            <span class="msg-prefix">✔</span>
+                            <div class="msg-content tool-header">
+                                <span class="tool-name">Web search</span>
+                                ${query ? `<span class="tool-cmd">${escapeHtml(queryPreview)}</span>` : ''}
+                            </div>
+                        </div>
+                    `;
+                    eventsEl.appendChild(el);
+                }
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Warning event
+            if (event.type === 'warning') {
+                const el = createMsg('warning', '⚠', `<span style="color: var(--yellow)">${escapeHtml(event.message)}</span>`);
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Stream error
+            if (event.type === 'stream_error') {
+                const el = createMsg('error', '!', `<span style="color: var(--yellow)">${escapeHtml(event.message)}</span>`);
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Background event
+            if (event.type === 'background_event') {
+                const el = document.createElement('div');
+                el.className = 'msg';
+                el.style.color = 'var(--dim)';
+                el.style.fontSize = '12px';
+                el.textContent = event.message;
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Turn aborted
+            if (event.type === 'turn_aborted') {
+                setActivity('');
+                const reason = event.reason || 'interrupted';
+                const el = document.createElement('div');
+                el.className = 'msg';
+                el.style.color = 'var(--dim)';
+                el.style.fontStyle = 'italic';
+                el.textContent = `[${reason}]`;
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Context compacted
+            if (event.type === 'context_compacted') {
+                const el = document.createElement('div');
+                el.className = 'msg';
+                el.style.color = 'var(--dim)';
+                el.style.fontSize = '12px';
+                el.textContent = '[context compacted]';
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
+                return;
+            }
+
+            // Token count - update status bar
+            if (event.type === 'token_count' && event.info) {
+                const info = event.info;
+                const total = info.total_token_usage;
+                const window = info.model_context_window;
+                if (total && window) {
+                    const pct = Math.round((total.total_tokens / window) * 100);
+                    activityEl.textContent = `${pct}% context`;
+                    activityEl.className = pct > 80 ? 'working' : '';
+                }
+                return;
+            }
+
+            // Undo started
+            if (event.type === 'undo_started') {
+                setActivity('undoing...');
+                return;
+            }
+
+            // Undo completed
+            if (event.type === 'undo_completed') {
+                setActivity('');
+                const msg = event.success ? 'Undo complete' : 'Undo failed';
+                const el = document.createElement('div');
+                el.className = 'msg';
+                el.style.color = event.success ? 'var(--dim)' : 'var(--red)';
+                el.style.fontSize = '12px';
+                el.textContent = event.message || msg;
+                eventsEl.appendChild(el);
+                eventsEl.scrollTop = eventsEl.scrollHeight;
                 return;
             }
         }
