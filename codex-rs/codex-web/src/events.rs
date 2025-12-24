@@ -41,3 +41,33 @@ impl WebEventEnvelope {
 
 /// Type alias for WebSocket broadcasting
 pub type ServerEvent = WebEventEnvelope;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_protocol::protocol::AgentMessageDeltaEvent;
+
+    #[test]
+    fn test_envelope_serialization_format() {
+        let event = EventMsg::AgentMessageDelta(AgentMessageDeltaEvent {
+            delta: "Hello".to_string(),
+        });
+        let envelope = WebEventEnvelope {
+            seq: 1,
+            ts: 1234567890,
+            session_id: "test-session".to_string(),
+            event,
+        };
+
+        let json = serde_json::to_string(&envelope).unwrap();
+        println!("Serialized: {}", json);
+
+        // Verify the structure - type should be at top level due to flatten
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["seq"], 1);
+        assert_eq!(parsed["ts"], 1234567890);
+        assert_eq!(parsed["session_id"], "test-session");
+        assert_eq!(parsed["type"], "agent_message_delta");
+        assert_eq!(parsed["delta"], "Hello");
+    }
+}

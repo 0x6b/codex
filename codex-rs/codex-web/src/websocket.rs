@@ -77,7 +77,6 @@ impl WebSocketState {
 
     /// Broadcast an event to all connected clients
     pub fn broadcast(&self, event: ServerEvent) {
-        log::debug!("Broadcasting event: {:?}", &event.event);
         // Ignore send errors (no receivers)
         let _ = self.event_tx.send(event);
     }
@@ -120,7 +119,6 @@ pub async fn ws_handler(
 
 /// Handle a WebSocket connection
 async fn handle_socket(socket: WebSocket, state: Arc<WebSocketState>) {
-    log::info!("WebSocket connection established");
     let (mut sender, mut receiver) = socket.split();
     let mut event_rx = state.subscribe();
 
