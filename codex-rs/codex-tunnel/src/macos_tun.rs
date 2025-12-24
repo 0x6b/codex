@@ -87,6 +87,17 @@ impl IpSend for MacOsTunDevice {
             }
         };
 
+        // Log packet info for debugging
+        if buf.len() >= 20 && version == 4 {
+            let src_ip = format!("{}.{}.{}.{}", buf[12], buf[13], buf[14], buf[15]);
+            let dst_ip = format!("{}.{}.{}.{}", buf[16], buf[17], buf[18], buf[19]);
+            let protocol = buf[9];
+            log::debug!(
+                "TUN send: {} -> {} (proto={}, {} bytes)",
+                src_ip, dst_ip, protocol, buf.len()
+            );
+        }
+
         // Prepend the AF header
         let mut full_buf = Vec::with_capacity(AF_HEADER_LEN + buf.len());
         full_buf.extend_from_slice(&header);
@@ -123,6 +134,21 @@ impl IpRecv for MacOsTunDevice {
         let ip_len = n - AF_HEADER_LEN;
         packet[..ip_len].copy_from_slice(&full_buf[AF_HEADER_LEN..n]);
         packet.truncate(ip_len);
+
+        // Log packet info for debugging
+        if ip_len >= 20 {
+            let buf = &full_buf[AF_HEADER_LEN..n];
+            let version = buf[0] >> 4;
+            if version == 4 {
+                let src_ip = format!("{}.{}.{}.{}", buf[12], buf[13], buf[14], buf[15]);
+                let dst_ip = format!("{}.{}.{}.{}", buf[16], buf[17], buf[18], buf[19]);
+                let protocol = buf[9];
+                log::debug!(
+                    "TUN recv: {} -> {} (proto={}, {} bytes)",
+                    src_ip, dst_ip, protocol, ip_len
+                );
+            }
+        }
 
         match packet.try_into_ip() {
             Ok(ip_packet) => Ok(iter::once(ip_packet)),

@@ -11,8 +11,37 @@
 //! - Binds only to WireGuard interface (security)
 
 use std::net::SocketAddr;
+use std::sync::Once;
 
 use thiserror::Error;
+
+static INIT_LOGGING: Once = Once::new();
+
+/// Initialize file logging for the web server (writes to /tmp/codex-web.log)
+pub fn init_file_logging() {
+    INIT_LOGGING.call_once(|| {
+        if let Ok(log_file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/tmp/codex-web.log")
+        {
+            let _ = env_logger::Builder::new()
+                .filter_level(log::LevelFilter::Debug)
+                .target(env_logger::Target::Pipe(Box::new(log_file)))
+                .format(|buf, record| {
+                    use std::io::Write;
+                    writeln!(
+                        buf,
+                        "{} [{}] {}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+                        record.level(),
+                        record.args()
+                    )
+                })
+                .try_init();
+        }
+    });
+}
 
 mod api;
 pub mod event_mapper;

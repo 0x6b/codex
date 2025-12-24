@@ -411,6 +411,7 @@ async fn make_chatwidget_manual(
         last_local_submission: None,
         serve_session: None,
         pending_tunnel_config: None,
+        active_tunnel_info: None,
     };
     (widget, rx, op_rx)
 }

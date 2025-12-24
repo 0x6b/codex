@@ -33,6 +33,7 @@ thiserror = { workspace = true }
 # Logging
 log = { workspace = true }
 env_logger = { workspace = true }
+chrono = { workspace = true }
 
 # Cryptographic RNG - must use 0.8 to match x25519-dalek's rand_core 0.6
 rand = "0.8"

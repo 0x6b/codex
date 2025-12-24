@@ -178,6 +178,9 @@ async fn handle_client_message(
     text: &str,
     state: &Arc<WebSocketState>,
 ) -> Result<ClientMessageResponse, String> {
+    log::info!("Received WebSocket message: {} bytes", text.len());
+    log::debug!("Message content: {text}");
+
     let msg: ClientMessage =
         serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {e}"))?;
 

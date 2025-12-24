@@ -97,12 +97,30 @@ struct TunnelConfig {
 
 #[tokio::main]
 async fn main() {
-    // Initialize logging to stderr
-    // Filter out noisy gotatun keepalive warnings that interfere with TUI
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+    // Initialize logging to file for debugging
+    // Filter out noisy gotatun keepalive warnings
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/codex-tunnel.log")
+        .expect("Failed to open log file");
+
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("debug"))
         .filter_module("gotatun", log::LevelFilter::Error)
-        .target(env_logger::Target::Stderr)
+        .target(env_logger::Target::Pipe(Box::new(log_file)))
+        .format(|buf, record| {
+            use std::io::Write;
+            writeln!(
+                buf,
+                "{} [{}] {}",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+                record.level(),
+                record.args()
+            )
+        })
         .init();
+
+    log::info!("=== codex-tunnel starting ===");
 
     let cli = Cli::parse();
 
@@ -255,20 +273,31 @@ async fn monitor_and_wait(tunnel: &WireGuardTunnel, parent_fd: Option<i32>) {
             _ = check_interval.tick() => {
                 match tunnel.get_peer_status().await {
                     Ok(Some(status)) => {
-                        if status.last_handshake_secs.is_some() && !connected {
+                        let handshake_age = status.last_handshake_secs;
+                        let rx = status.rx_bytes;
+                        let tx = status.tx_bytes;
+
+                        if handshake_age.is_some() && !connected {
                             connected = true;
                             log::info!("Peer connected! Handshake established.");
                         }
 
+                        // Always log status for debugging
+                        log::debug!(
+                            "Status: connected={}, handshake_age={:?}s, rx={} bytes, tx={} bytes",
+                            connected,
+                            handshake_age,
+                            rx,
+                            tx
+                        );
+
                         // Log traffic if there's activity
                         if connected {
-                            let rx = status.rx_bytes;
-                            let tx = status.tx_bytes;
                             let rx_delta = rx.saturating_sub(last_rx_bytes);
                             let tx_delta = tx.saturating_sub(last_tx_bytes);
 
                             if rx_delta > 0 || tx_delta > 0 {
-                                log::debug!(
+                                log::info!(
                                     "Traffic: rx={rx} bytes (+{rx_delta}), tx={tx} bytes (+{tx_delta})"
                                 );
                             }
@@ -278,7 +307,7 @@ async fn monitor_and_wait(tunnel: &WireGuardTunnel, parent_fd: Option<i32>) {
                         }
                     }
                     Ok(None) => {
-                        // No peer configured (shouldn't happen)
+                        log::debug!("No peer status available");
                     }
                     Err(e) => {
                         log::warn!("Failed to get peer status: {e}");

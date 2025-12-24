@@ -1,10 +1,12 @@
 //! Web server implementation
 
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::Response;
 use axum::http::StatusCode;
 use axum::http::header;
@@ -27,6 +29,19 @@ use crate::websocket::ws_handler;
 
 /// Embedded static files
 static STATIC_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
+
+/// Path to static files directory (for local development mode)
+/// This is set at compile time and used when allow_localhost is true
+static STATIC_DIR_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
+
+/// State for static file serving
+#[derive(Clone)]
+pub struct StaticFileState {
+    /// Whether to serve from filesystem (true) or embedded (false)
+    pub use_filesystem: bool,
+    /// Path to static files directory (only used when use_filesystem is true)
+    pub static_dir_path: PathBuf,
+}
 
 /// Web server for Codex serve mode
 pub struct WebServer {
@@ -191,7 +206,20 @@ impl WebServer {
     ///
     /// This method blocks until the server is shut down.
     pub async fn run(self) -> Result<(), WebServerError> {
-        let app = create_router(self.ws_state, self.app_state);
+        // Determine if we should serve from filesystem (localhost mode for dev iteration)
+        let use_filesystem = self.config.allow_localhost;
+        if use_filesystem {
+            log::info!(
+                "Local mode: serving static files from filesystem at {STATIC_DIR_PATH}"
+            );
+        }
+
+        let static_state = StaticFileState {
+            use_filesystem,
+            static_dir_path: PathBuf::from(STATIC_DIR_PATH),
+        };
+
+        let app = create_router(self.ws_state, self.app_state, static_state);
 
         log::info!(
             "Starting web server on {bind_addr}",
@@ -252,7 +280,11 @@ fn is_private_ip(ip: &std::net::IpAddr) -> bool {
 }
 
 /// Create the axum router with all routes
-fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Router {
+fn create_router(
+    ws_state: Arc<WebSocketState>,
+    app_state: Arc<AppState>,
+    static_state: StaticFileState,
+) -> Router {
     // WebSocket routes (different state type)
     let ws_routes = Router::new()
         .route("/ws", get(ws_handler))
@@ -269,7 +301,8 @@ fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Rou
     // Static file routes
     let static_routes = Router::new()
         .route("/", get(serve_index))
-        .route("/{*path}", get(serve_static));
+        .route("/{*path}", get(serve_static))
+        .with_state(static_state);
 
     Router::new()
         .merge(ws_routes)
@@ -278,24 +311,83 @@ fn create_router(ws_state: Arc<WebSocketState>, app_state: Arc<AppState>) -> Rou
 }
 
 /// Serve index.html
-async fn serve_index() -> impl IntoResponse {
-    log::debug!("HTTP GET /");
-    serve_file("index.html")
+async fn serve_index(State(state): State<StaticFileState>) -> impl IntoResponse {
+    log::info!("HTTP GET /");
+    serve_file("index.html", &state)
 }
 
 /// Serve static files
-async fn serve_static(axum::extract::Path(path): axum::extract::Path<String>) -> impl IntoResponse {
-    log::debug!("HTTP GET /{path}");
-    serve_file(&path)
+async fn serve_static(
+    State(state): State<StaticFileState>,
+    axum::extract::Path(path): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    log::info!("HTTP GET /{path}");
+    serve_file(&path, &state)
+}
+
+/// Serve a file from embedded or filesystem depending on mode
+fn serve_file(path: &str, state: &StaticFileState) -> Response<Body> {
+    if state.use_filesystem {
+        serve_file_from_filesystem(path, &state.static_dir_path)
+    } else {
+        serve_file_from_embedded(path)
+    }
+}
+
+/// Serve a file from the filesystem (local development mode)
+fn serve_file_from_filesystem(path: &str, base_dir: &Path) -> Response<Body> {
+    let file_path = base_dir.join(path);
+
+    // Security: ensure path doesn't escape the static directory
+    let canonical_base = match base_dir.canonicalize() {
+        Ok(p) => p,
+        Err(_) => {
+            log::error!("Static dir not found: {}", base_dir.display());
+            return not_found();
+        }
+    };
+
+    match file_path.canonicalize() {
+        Ok(canonical) => {
+            if !canonical.starts_with(&canonical_base) {
+                log::warn!("Path escape attempt: {path}");
+                return not_found();
+            }
+
+            match std::fs::read(&canonical) {
+                Ok(contents) => {
+                    let mime = mime_guess::from_path(path).first_or_octet_stream();
+                    log::debug!(
+                        "Serving {path} from filesystem ({} bytes, {mime})",
+                        contents.len()
+                    );
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, mime.as_ref())
+                        .header(header::CACHE_CONTROL, "no-cache") // Disable caching for dev
+                        .body(Body::from(contents))
+                        .unwrap_or_else(|_| not_found())
+                }
+                Err(e) => {
+                    log::debug!("Failed to read file {path}: {e}");
+                    not_found()
+                }
+            }
+        }
+        Err(_) => {
+            log::debug!("File not found: {path}");
+            not_found()
+        }
+    }
 }
 
 /// Serve a file from the embedded static directory
-fn serve_file(path: &str) -> Response<Body> {
+fn serve_file_from_embedded(path: &str) -> Response<Body> {
     match STATIC_DIR.get_file(path) {
         Some(file) => {
             let contents = file.contents();
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            log::debug!("Serving {path} ({} bytes, {mime})", contents.len());
+            log::debug!("Serving {path} from embedded ({} bytes, {mime})", contents.len());
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.as_ref())
@@ -303,7 +395,7 @@ fn serve_file(path: &str) -> Response<Body> {
                 .unwrap_or_else(|_| not_found())
         }
         None => {
-            log::debug!("File not found: {path}");
+            log::debug!("File not found in embedded: {path}");
             not_found()
         }
     }

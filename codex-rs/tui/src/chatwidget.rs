@@ -379,6 +379,8 @@ pub(crate) struct ChatWidget {
     serve_session: Option<ServeSession>,
     /// Pending tunnel info: (client_config, wg_ip) for showing popup after web server binds
     pending_tunnel_config: Option<(String, String)>,
+    /// Active tunnel info: (client_config, web_url) for re-displaying the connection dialog
+    active_tunnel_info: Option<(String, String)>,
 }
 
 struct UserMessage {
@@ -1496,6 +1498,7 @@ impl ChatWidget {
             last_local_submission: None,
             serve_session: None,
             pending_tunnel_config: None,
+            active_tunnel_info: None,
         };
 
         widget.prefetch_rate_limits();
@@ -1586,6 +1589,7 @@ impl ChatWidget {
             last_local_submission: None,
             serve_session: None,
             pending_tunnel_config: None,
+            active_tunnel_info: None,
         };
 
         widget.prefetch_rate_limits();
@@ -3322,7 +3326,17 @@ impl ChatWidget {
     /// Show the serve mode picker (local vs tunnel)
     fn show_serve_mode_picker(&mut self) {
         if self.serve_session.is_some() {
-            self.add_info_message("Web server is already running.".to_string(), None);
+            // If tunnel is running, show the connection dialog again
+            if let Some((client_config, web_url)) = self.active_tunnel_info.clone() {
+                let view = TunnelConfigView::new(client_config, web_url);
+                self.bottom_pane.show_view(Box::new(view));
+            } else if let Some(ref session) = self.serve_session {
+                // Local mode - just show info message with address
+                self.add_info_message(
+                    format!("Web server running: http://{}", session.bound_addr()),
+                    None,
+                );
+            }
             return;
         }
 
@@ -3394,6 +3408,8 @@ impl ChatWidget {
         if let Some((client_config, wg_ip)) = self.pending_tunnel_config.take() {
             // Use the WireGuard IP for the URL (not 0.0.0.0)
             let web_url = format!("http://{}:{}", wg_ip, bound_addr.port());
+            // Store for re-displaying later
+            self.active_tunnel_info = Some((client_config.clone(), web_url.clone()));
             let view = TunnelConfigView::new(client_config, web_url);
             self.bottom_pane.show_view(Box::new(view));
         } else {

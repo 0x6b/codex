@@ -1979,6 +1979,7 @@ name = "codex-tunnel"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "clap",
  "env_logger",
  "gotatun",
@@ -2078,7 +2079,9 @@ name = "codex-web"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "chrono",
  "codex-protocol",
+ "env_logger",
  "futures",
  "include_dir",
  "log",

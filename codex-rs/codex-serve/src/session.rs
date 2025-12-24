@@ -38,6 +38,9 @@ impl ServeSession {
     ///
     /// Returns `ServeError` if the web server fails to bind or start
     pub async fn start(config: ServeConfig) -> Result<Self, ServeError> {
+        // Initialize file logging for web server (/tmp/codex-web.log)
+        codex_web::init_file_logging();
+
         tracing::info!(
             "Starting serve session: session_id={}, workspace={}, bind_addr={}",
             config.session_id,
