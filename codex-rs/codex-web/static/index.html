@@ -434,9 +434,100 @@
 
         marked.setOptions({ breaks: true, gfm: true });
 
-        function setActivity(text) {
-            activityEl.textContent = text;
-            activityEl.className = text ? 'working' : '';
+        function formatElapsedCompact(elapsedSeconds) {
+            if (elapsedSeconds < 60) return `${elapsedSeconds}s`;
+            if (elapsedSeconds < 3600) {
+                const minutes = Math.floor(elapsedSeconds / 60);
+                const seconds = elapsedSeconds % 60;
+                return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+            }
+            const hours = Math.floor(elapsedSeconds / 3600);
+            const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+            const seconds = elapsedSeconds % 60;
+            return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`;
+        }
+
+        function renderActivity() {
+            const label = transientActivity || statusHeader;
+            if (!label) {
+                activityTextEl.textContent = '';
+                activitySuffixEl.textContent = '';
+                activityEl.className = '';
+                interruptBtn.hidden = true;
+                interruptBtn.disabled = true;
+                return;
+            }
+            activityEl.className = 'working';
+            if (taskRunning && taskStartedAt !== null) {
+                const elapsedSeconds = Math.floor((Date.now() - taskStartedAt) / 1000);
+                const prettyElapsed = formatElapsedCompact(elapsedSeconds);
+                if (interruptAvailable) {
+                    activityTextEl.textContent = `• ${label} (${prettyElapsed} • `;
+                    activitySuffixEl.textContent = ')';
+                    interruptBtn.hidden = false;
+                } else {
+                    activityTextEl.textContent = `• ${label} (${prettyElapsed})`;
+                    activitySuffixEl.textContent = '';
+                    interruptBtn.hidden = true;
+                }
+            } else {
+                activityTextEl.textContent = label;
+                activitySuffixEl.textContent = '';
+                interruptBtn.hidden = true;
+            }
+            interruptBtn.disabled = !interruptAvailable;
+        }
+
+        function startActivityTimer() {
+            if (activityTimer) {
+                clearInterval(activityTimer);
+            }
+            activityTimer = setInterval(renderActivity, 1000);
+        }
+
+        function stopActivityTimer() {
+            if (!activityTimer) return;
+            clearInterval(activityTimer);
+            activityTimer = null;
+        }
+
+        function setTaskRunning(running) {
+            if (taskRunning === running) return;
+            taskRunning = running;
+            if (running) {
+                taskStartedAt = Date.now();
+                startActivityTimer();
+            } else {
+                taskStartedAt = null;
+                stopActivityTimer();
+                interruptAvailable = false;
+            }
+            renderActivity();
+        }
+
+        function setInterruptAvailable(enabled) {
+            interruptAvailable = enabled && taskRunning;
+            renderActivity();
+        }
+
+        function setStatusHeader(text) {
+            statusHeader = text || '';
+            renderActivity();
+        }
+
+        function clearStatusHeader() {
+            statusHeader = '';
+            renderActivity();
+        }
+
+        function setTransientActivity(text) {
+            transientActivity = text || '';
+            renderActivity();
+        }
+
+        function clearTransientActivity() {
+            transientActivity = '';
+            renderActivity();
         }
 
         function connect() {
@@ -945,9 +1036,13 @@
             }
             if (total > 1) {
                 const completed = total - startingNames.length;
-                setActivity(`Starting MCP servers (${completed}/${total}): ${toShow.join(', ')}`);
+                setTaskRunning(true);
+                setInterruptAvailable(true);
+                setStatusHeader(`Starting MCP servers (${completed}/${total}): ${toShow.join(', ')}`);
             } else {
-                setActivity(`Booting MCP server: ${toShow[0]}`);
+                setTaskRunning(true);
+                setInterruptAvailable(true);
+                setStatusHeader(`Booting MCP server: ${toShow[0]}`);
             }
         }
 
@@ -998,7 +1093,7 @@
         }
 
         function handleExecBegin(event) {
-            setActivity('running...');
+            setTransientActivity('running...');
             const exploring = isExploringParsed(event.parsed_cmd) && event.source !== 'user_shell';
             if (exploring) {
                 let group = activeExploringGroup;
@@ -1041,7 +1136,7 @@
         }
 
         function handleExecEnd(event) {
-            setActivity('');
+            clearTransientActivity();
             const record = execCalls.get(event.call_id);
             if (record && record.kind === 'exploring') {
                 const group = record.group;
@@ -1210,7 +1305,7 @@
                     return;
                 }
                 case 'agent_message_delta': {
-                    setActivity('responding...');
+                    setTransientActivity('responding...');
                     if (!currentResponseEl) {
                         startResponseStream();
                     }
@@ -1225,6 +1320,7 @@
                         appendAgentMessage(event.message || '');
                     }
                     hasStreamedResponse = false;
+                    clearTransientActivity();
                     return;
                 }
                 case 'agent_reasoning_delta':
@@ -1232,19 +1328,19 @@
                     const delta = event.delta || '';
                     reasoningBuffer += delta;
                     const header = extractFirstBold(reasoningBuffer);
-                    setActivity(header || 'thinking...');
+                    setStatusHeader(header || 'thinking...');
                     return;
                 }
                 case 'agent_reasoning': {
                     reasoningBuffer += event.text || '';
                     appendReasoningSummary();
-                    setActivity('');
+                    clearTransientActivity();
                     return;
                 }
                 case 'agent_reasoning_raw_content': {
                     reasoningBuffer += event.text || '';
                     appendReasoningSummary();
-                    setActivity('');
+                    clearTransientActivity();
                     return;
                 }
                 case 'agent_reasoning_section_break': {
@@ -1253,12 +1349,17 @@
                     return;
                 }
                 case 'task_started': {
-                    setActivity('working...');
+                    setTaskRunning(true);
+                    setInterruptAvailable(true);
+                    clearTransientActivity();
+                    setStatusHeader('Working');
                     return;
                 }
                 case 'task_complete': {
                     finalizeResponseStream();
-                    setActivity('');
+                    clearTransientActivity();
+                    clearStatusHeader();
+                    setTaskRunning(false);
                     hasStreamedResponse = false;
                     return;
                 }
@@ -1269,7 +1370,7 @@
                         return;
                     }
                     appendUserMessage(message);
-                    setActivity('thinking...');
+                    setStatusHeader('thinking...');
                     return;
                 }
                 case 'warning': {
@@ -1278,7 +1379,9 @@
                 }
                 case 'error': {
                     appendSimpleMessage('■', event.message || '', 'error');
-                    setActivity('');
+                    clearTransientActivity();
+                    clearStatusHeader();
+                    setTaskRunning(false);
                     return;
                 }
                 case 'context_compacted': {
@@ -1296,6 +1399,9 @@
                             'error'
                         );
                     }
+                    clearTransientActivity();
+                    clearStatusHeader();
+                    setTaskRunning(false);
                     return;
                 }
                 case 'plan_update': {
@@ -1323,7 +1429,7 @@
                     return;
                 }
                 case 'exec_approval_request': {
-                    setActivity('awaiting approval...');
+                    setTransientActivity('awaiting approval...');
                     const cmd = Array.isArray(event.command) ? event.command.join(' ') : '';
                     const el = createMsgContainer('tool pending');
                     appendMsgLine(el, '?', '<span class="tool-name">bash</span>', 'tool-header');
@@ -1354,7 +1460,7 @@
                     return;
                 }
                 case 'apply_patch_approval_request': {
-                    setActivity('awaiting approval...');
+                    setTransientActivity('awaiting approval...');
                     const el = createMsgContainer('tool pending');
                     appendMsgLine(el, '?', '<span class="tool-name">Edit</span>', 'tool-header');
                     const fileCount = Object.keys(event.changes || {}).length;
@@ -1371,7 +1477,7 @@
                     return;
                 }
                 case 'elicitation_request': {
-                    setActivity('awaiting approval...');
+                    setTransientActivity('awaiting approval...');
                     const el = createMsgContainer('tool pending');
                     appendMsgLine(el, '?', escapeHtml(`MCP ${event.server_name}`));
                     appendMsgLine(el, '  ', escapeHtml(event.message || ''));
@@ -1404,12 +1510,12 @@
                     return;
                 }
                 case 'patch_apply_begin': {
-                    setActivity('editing...');
+                    setTransientActivity('editing...');
                     appendPatchSummary(event.changes);
                     return;
                 }
                 case 'patch_apply_end': {
-                    setActivity('');
+                    clearTransientActivity();
                     if (!event.success) {
                         appendPatchFailure(event.stderr || '');
                     }
@@ -1461,7 +1567,9 @@
                         );
                     }
                     mcpStartupStatus.clear();
-                    setActivity('');
+                    clearTransientActivity();
+                    clearStatusHeader();
+                    setTaskRunning(false);
                     return;
                 }
                 case 'deprecation_notice': {
@@ -1474,21 +1582,23 @@
                     return;
                 }
                 case 'undo_started': {
-                    setActivity(event.message || 'Undo in progress...');
+                    setStatusHeader(event.message || 'Undo in progress...');
+                    setInterruptAvailable(false);
                     return;
                 }
                 case 'undo_completed': {
-                    setActivity('');
+                    clearStatusHeader();
+                    setInterruptAvailable(taskRunning);
                     const message = event.message || (event.success ? 'Undo completed successfully.' : 'Undo failed.');
                     appendSimpleMessage(event.success ? '•' : '■', message, event.success ? 'info' : 'error');
                     return;
                 }
                 case 'background_event': {
-                    setActivity(event.message || '');
+                    setStatusHeader(event.message || '');
                     return;
                 }
                 case 'stream_error': {
-                    setActivity(event.message || '');
+                    setStatusHeader(event.message || '');
                     return;
                 }
                 case 'entered_review_mode': {
@@ -1526,13 +1636,20 @@
             }
         }
 
+        function sendInterrupt() {
+            if (!ws || ws.readyState !== WebSocket.OPEN || !interruptAvailable) return;
+            ws.send(JSON.stringify({ type: 'interrupt' }));
+            setTransientActivity('interrupting...');
+            setInterruptAvailable(false);
+        }
+
         function sendInput() {
             const content = inputEl.value.trim();
             if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
 
             lastSubmittedContent = content;
             appendUserMessage(content);
-            setActivity('thinking...');
+            setStatusHeader('thinking...');
 
             ws.send(JSON.stringify({ type: 'input', content }));
             inputEl.value = '';
@@ -1620,6 +1737,7 @@
             pendingElicitations.delete(requestId);
         }
 
+        interruptBtn.addEventListener('click', sendInterrupt);
         sendBtn.addEventListener('click', sendInput);
         inputEl.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendInput();

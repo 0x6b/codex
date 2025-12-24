@@ -78,6 +78,11 @@ For complete documentation of the `Op` and `EventMsg` variants, refer to [protoc
   - `EventMsg::TurnComplete` – Contains a `response_id` bookmark for last `response_id` executed by the task. This can be used to continue the task at a later point in time, perhaps with additional user input.
   - `EventMsg::ListSkillsResponse` – Response payload with per-cwd skill entries (`cwd`, `skills`, `errors`)
 
+- `ClientMessage` (WebSocket clients)
+  - `ClientMessage::Input` – Send user text to start a task
+  - `ClientMessage::Interrupt` – Interrupt a running task
+  - `ClientMessage::Approve` / `Reject` / `Abort` – Respond to tool approval requests
+
 The `response_id` returned from each task matches the OpenAI `response_id` stored in the API's `/responses` endpoint. It can be stored and used in future `Sessions` to resume threads of work.
 
 ## Transport
