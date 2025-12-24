@@ -1,7 +1,6 @@
 pub mod account;
 pub mod client_message;
 mod conversation_id;
-pub mod events;
 pub use conversation_id::ConversationId;
 pub mod approvals;
 pub mod config_types;
