@@ -49,7 +49,6 @@ members = [
     "codex-tunnel",
     "codex-web",
     "codex-serve",
-    # "gotatun-spike",  # Temporary spike crate - uncomment to run validation
 ]
 resolver = "2"
 

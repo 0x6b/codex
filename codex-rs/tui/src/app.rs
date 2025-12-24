@@ -1308,8 +1308,12 @@ impl App {
                 server_pubkey,
                 client_config,
             } => {
-                self.chat_widget
-                    .on_tunnel_started(wg_ip, listen_port, server_pubkey, client_config);
+                self.chat_widget.on_tunnel_started(
+                    wg_ip,
+                    listen_port,
+                    server_pubkey,
+                    client_config,
+                );
             }
             AppEvent::TunnelFailed { error } => {
                 self.chat_widget.on_tunnel_failed(error);

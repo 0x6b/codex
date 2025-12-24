@@ -151,8 +151,7 @@ pub async fn post_approval(
                 .split_whitespace()
                 .map(str::to_string)
                 .collect();
-            let amendment =
-                codex_protocol::approvals::ExecPolicyAmendment::new(command_tokens);
+            let amendment = codex_protocol::approvals::ExecPolicyAmendment::new(command_tokens);
 
             match approval.approval_type {
                 crate::websocket::ApprovalType::Exec => Op::ExecApproval {

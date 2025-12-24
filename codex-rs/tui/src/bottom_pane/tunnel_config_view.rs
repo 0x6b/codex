@@ -3,18 +3,30 @@
 //! Shows a QR code on the left and configuration text on the right,
 //! dismissible with ESC or Enter.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyModifiers;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Constraint;
+use ratatui::layout::Layout;
+use ratatui::layout::Rect;
 use ratatui::style::Stylize;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
+use ratatui::text::Line;
+use ratatui::text::Span;
+use ratatui::widgets::Block;
+use ratatui::widgets::Borders;
+use ratatui::widgets::Clear;
+use ratatui::widgets::Paragraph;
+use ratatui::widgets::Widget;
+use ratatui::widgets::Wrap;
 
-use crate::qr_render::{qr_height, qr_width, render_qr_lines};
+use crate::qr_render::qr_height;
+use crate::qr_render::qr_width;
+use crate::qr_render::render_qr_lines;
 use crate::render::renderable::Renderable;
 
-use super::bottom_pane_view::BottomPaneView;
 use super::CancellationEvent;
+use super::bottom_pane_view::BottomPaneView;
 
 /// Popup view displaying WireGuard configuration with QR codes.
 pub(crate) struct TunnelConfigView {
@@ -51,11 +63,7 @@ impl TunnelConfigView {
                 let height = qr_height(&client_config).unwrap_or(0);
                 (lines, width, height)
             }
-            Err(_) => (
-                vec![Line::from("(QR generation failed)".dim())],
-                25,
-                1,
-            ),
+            Err(_) => (vec![Line::from("(QR generation failed)".dim())], 25, 1),
         };
 
         // Pre-render the web URL QR code
@@ -65,11 +73,7 @@ impl TunnelConfigView {
                 let height = qr_height(&web_url).unwrap_or(0);
                 (lines, width, height)
             }
-            Err(_) => (
-                vec![Line::from("(QR generation failed)".dim())],
-                25,
-                1,
-            ),
+            Err(_) => (vec![Line::from("(QR generation failed)".dim())], 25, 1),
         };
 
         Self {
@@ -136,9 +140,7 @@ impl Renderable for TunnelConfigView {
         Clear.render(area, buf);
 
         // Create the outer block with title
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(" Serve Mode ");
+        let block = Block::default().borders(Borders::ALL).title(" Serve Mode ");
 
         let inner = block.inner(area);
         block.render(area, buf);

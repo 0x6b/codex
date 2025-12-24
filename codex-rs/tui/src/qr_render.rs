@@ -65,7 +65,7 @@ pub fn render_qr_lines(data: &str) -> Result<Vec<Line<'static>>, QrError> {
             // Light = white (the background)
             // We use inverted colors for better terminal visibility
             let ch = match (top, bottom) {
-                (qrcode::Color::Dark, qrcode::Color::Dark) => ' ',      // Both dark -> space
+                (qrcode::Color::Dark, qrcode::Color::Dark) => ' ', // Both dark -> space
                 (qrcode::Color::Light, qrcode::Color::Light) => '\u{2588}', // Both light -> full block
                 (qrcode::Color::Dark, qrcode::Color::Light) => '\u{2584}', // Top dark, bottom light -> lower half
                 (qrcode::Color::Light, qrcode::Color::Dark) => '\u{2580}', // Top light, bottom dark -> upper half

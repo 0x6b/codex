@@ -387,7 +387,10 @@ fn serve_file_from_embedded(path: &str) -> Response<Body> {
         Some(file) => {
             let contents = file.contents();
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            log::debug!("Serving {path} from embedded ({} bytes, {mime})", contents.len());
+            log::debug!(
+                "Serving {path} from embedded ({} bytes, {mime})",
+                contents.len()
+            );
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.as_ref())

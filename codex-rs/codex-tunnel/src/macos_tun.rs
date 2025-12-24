@@ -94,7 +94,10 @@ impl IpSend for MacOsTunDevice {
             let protocol = buf[9];
             log::debug!(
                 "TUN send: {} -> {} (proto={}, {} bytes)",
-                src_ip, dst_ip, protocol, buf.len()
+                src_ip,
+                dst_ip,
+                protocol,
+                buf.len()
             );
         }
 
@@ -145,7 +148,10 @@ impl IpRecv for MacOsTunDevice {
                 let protocol = buf[9];
                 log::debug!(
                     "TUN recv: {} -> {} (proto={}, {} bytes)",
-                    src_ip, dst_ip, protocol, ip_len
+                    src_ip,
+                    dst_ip,
+                    protocol,
+                    ip_len
                 );
             }
         }
