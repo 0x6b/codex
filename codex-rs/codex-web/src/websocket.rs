@@ -243,6 +243,17 @@ async fn handle_client_message(
             Ok(ClientMessageResponse::Accepted { id: None })
         }
 
+        ClientMessage::Interrupt => {
+            log::debug!("Received interrupt from client");
+
+            if let Err(e) = state.send_op(Op::Interrupt) {
+                log::error!("Failed to send interrupt: {e}");
+                return Err(e);
+            }
+
+            Ok(ClientMessageResponse::Accepted { id: None })
+        }
+
         ClientMessage::Approve { tool_call_id } => {
             log::debug!("Received approval for tool call: {tool_call_id}");
 

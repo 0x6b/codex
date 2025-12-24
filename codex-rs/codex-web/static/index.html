@@ -52,6 +52,31 @@
 
         #status.connected { color: var(--green); }
         #activity.working { color: var(--yellow); }
+        #activity {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            min-height: 1em;
+        }
+        #interrupt-btn {
+            background: transparent;
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            color: var(--red);
+            cursor: pointer;
+            font-size: 11px;
+            padding: 1px 6px;
+        }
+        #interrupt-btn:hover:not([disabled]) {
+            background: var(--surface);
+        }
+        #interrupt-btn[disabled] {
+            color: var(--dim);
+            cursor: not-allowed;
+        }
+        #interrupt-btn[hidden] {
+            display: none;
+        }
 
         #events {
             flex: 1;
@@ -110,11 +135,11 @@
         }
 
         /* Reasoning: subtle illuminated band */
-        .msg.reasoning .msg-prefix {
+        .msg-prefix.reasoning {
             color: var(--cyan);
         }
 
-        .msg.reasoning .msg-content {
+        .msg-content.reasoning {
             color: var(--fg);
             padding: 2px 6px;
             border-left: 2px solid var(--cyan);
@@ -140,7 +165,7 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .msg.reasoning .msg-content {
+            .msg-content.reasoning {
                 animation: none;
             }
         }
@@ -358,7 +383,11 @@
 <body>
     <div id="status-bar">
         <span id="status">connecting...</span>
-        <span id="activity"></span>
+        <span id="activity">
+            <span id="activity-text"></span>
+            <button id="interrupt-btn" type="button" hidden>interrupt</button>
+            <span id="activity-suffix"></span>
+        </span>
     </div>
 
     <div id="events"></div>
@@ -375,6 +404,9 @@
         const sendBtn = document.getElementById('send');
         const statusEl = document.getElementById('status');
         const activityEl = document.getElementById('activity');
+        const activityTextEl = document.getElementById('activity-text');
+        const activitySuffixEl = document.getElementById('activity-suffix');
+        const interruptBtn = document.getElementById('interrupt-btn');
 
         let ws = null;
         let pendingApprovals = new Map();
@@ -387,6 +419,12 @@
         let reasoningBuffer = '';
         let fullReasoningBuffer = '';
         let lastSeq = 0;
+        let statusHeader = '';
+        let transientActivity = '';
+        let taskRunning = false;
+        let taskStartedAt = null;
+        let activityTimer = null;
+        let interruptAvailable = false;
         const execCalls = new Map();
         const mcpCalls = new Map();
         const terminalWaits = new Map();
@@ -785,7 +823,12 @@
             fullReasoningBuffer = '';
             if (!summary) return;
             const el = createMsgContainer('reasoning');
-            appendMsgLine(el, '•', marked.parse(summary));
+            const contentEl = appendMsgLine(el, '•', marked.parse(summary));
+            contentEl.classList.add('reasoning');
+            const prefixEl = contentEl.previousSibling;
+            if (prefixEl) {
+                prefixEl.classList.add('reasoning');
+            }
             appendMsg(el);
         }
 

@@ -17,6 +17,9 @@ pub enum ClientMessage {
         content: String,
     },
 
+    /// Interrupt the current task
+    Interrupt,
+
     /// Approve a pending tool call
     Approve {
         /// The tool call ID to approve
