@@ -62,8 +62,8 @@ enum Command {
         #[arg(long)]
         qr: bool,
 
-        /// WireGuard listen port
-        #[arg(long, default_value = "51820")]
+        /// WireGuard listen port (0 = ephemeral)
+        #[arg(long, default_value = "0")]
         port: u16,
 
         /// WireGuard interface IP address
@@ -185,23 +185,30 @@ async fn run_tunnel(
     let device_name = tunnel.device_name();
     log::info!("WireGuard tunnel created on device: {device_name}");
 
-    // 3. Configure interface with IP address
+    // 3. Get actual listen port (may differ if ephemeral port was requested)
+    let actual_port = tunnel.get_listen_port().await?;
+    if port == 0 {
+        log::info!("Ephemeral port assigned: {actual_port}");
+    }
+
+    // 4. Configure interface with IP address
     log::info!("Configuring interface...");
     configure_interface_by_name(device_name, address)?;
     log::info!("Interface configured with {address}");
 
-    // 4. Generate client config
+    // 5. Generate client config with actual port
     let client_config = generate_client_config(
         &wg_config,
         &server_endpoint,
         &wg_config.server_pubkey_base64(),
+        actual_port,
     );
 
-    // 5. Output configuration as JSON (if requested)
+    // 6. Output configuration as JSON (if requested)
     if json {
         let config = TunnelConfig {
             wg_ip: wg_ip.clone(),
-            listen_port: port,
+            listen_port: actual_port,
             server_pubkey: wg_config.server_pubkey_base64(),
             client_config: client_config.clone(),
             web_url: format!("http://{wg_ip}:{web_port}"),

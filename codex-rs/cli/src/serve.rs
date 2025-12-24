@@ -265,21 +265,20 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let conversation_manager = Arc::new(ConversationManager::new(auth_manager, SessionSource::Cli));
 
     // Handle local vs tunnel mode
-    let (bind_addr, web_url, tunnel): (SocketAddr, String, Option<TunnelHandle>) = if cmd.local {
+    // Note: bind_addr uses cmd.web_port (may be 0 for ephemeral), web_url is constructed after binding
+    let (bind_addr, tunnel): (SocketAddr, Option<TunnelHandle>) = if cmd.local {
         // Local mode: bind to localhost
         let addr: SocketAddr = format!("127.0.0.1:{}", cmd.web_port)
             .parse()
             .map_err(|e| anyhow::anyhow!("Invalid bind address: {e}"))?;
-        let url = format!("http://127.0.0.1:{}", cmd.web_port);
-        (addr, url, None)
+        (addr, None)
     } else {
         // Tunnel mode: spawn WireGuard tunnel
         let tunnel = TunnelHandle::spawn(&cmd)?;
         let addr: SocketAddr = format!("{}:{}", tunnel.config.wg_ip, cmd.web_port)
             .parse()
             .map_err(|e| anyhow::anyhow!("Invalid bind address: {e}"))?;
-        let url = tunnel.config.web_url.clone();
-        (addr, url, Some(tunnel))
+        (addr, Some(tunnel))
     };
 
     // Get workspace (current directory)
@@ -303,6 +302,10 @@ pub async fn run_serve(cmd: ServeCommand) -> anyhow::Result<()> {
     let web_server =
         WebServer::bind_with_codex(web_config, session_id.clone(), workspace.clone(), op_tx)
             .await?;
+
+    // Get actual bound address (may differ if ephemeral port was used)
+    let actual_addr = web_server.local_addr()?;
+    let web_url = format!("http://{}", actual_addr);
 
     // Get references for event forwarding
     let ws_state = web_server.ws_state();

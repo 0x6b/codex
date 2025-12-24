@@ -3324,7 +3324,7 @@ impl ChatWidget {
         // Show selection popup for local vs tunnel mode
         let items = vec![
             SelectionItem {
-                name: "Local (localhost:8080)".to_string(),
+                name: "Local (localhost)".to_string(),
                 description: Some("For testing on this machine".to_string()),
                 actions: vec![Box::new(|tx: &AppEventSender| {
                     tx.send(AppEvent::StartLocalWebServer);
@@ -3336,7 +3336,7 @@ impl ChatWidget {
                 name: "Tunnel (WireGuard for remote access)".to_string(),
                 description: Some("Access from phone/tablet over VPN".to_string()),
                 actions: vec![Box::new(|tx: &AppEventSender| {
-                    tx.send(AppEvent::StartTunnel { web_port: 8080 });
+                    tx.send(AppEvent::StartTunnel { web_port: 0 });
                 })],
                 dismiss_on_select: true,
                 ..Default::default()
@@ -3353,20 +3353,23 @@ impl ChatWidget {
 
     /// Start the web server in local mode (localhost)
     pub(crate) fn start_web_server_local(&mut self) {
-        self.start_web_server_with_addr("127.0.0.1:8080", true);
+        // Use port 0 for ephemeral binding
+        self.start_web_server_with_addr("127.0.0.1:0", true);
     }
 
     /// Called when tunnel started successfully
-    pub(crate) fn on_tunnel_started(&mut self, wg_ip: String, web_url: String) {
-        let addr = format!("{wg_ip}:8080");
+    pub(crate) fn on_tunnel_started(&mut self, wg_ip: String, _web_url: String) {
+        // Use port 0 for ephemeral binding - actual URL will be shown after binding
+        let addr = format!("{wg_ip}:0");
         self.start_web_server_with_addr(&addr, false);
-        self.add_info_message(format!("Tunnel ready! Web UI: {web_url}"), None);
+        // Note: actual web URL will be shown in on_serve_session_started after binding
     }
 
     /// Called when serve session has successfully started
     pub(crate) fn on_serve_session_started(&mut self, session: ServeSession) {
         let bound_addr = session.bound_addr();
         tracing::info!("Serve session stored, bound to {}", bound_addr);
+        self.add_info_message(format!("Web server ready: http://{bound_addr}"), None);
         self.serve_session = Some(session);
         self.frame_requester.schedule_frame();
     }
@@ -3393,7 +3396,7 @@ impl ChatWidget {
 
         let addr: std::net::SocketAddr = addr
             .parse()
-            .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 8080)));
+            .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
 
         // Create serve configuration
         let config = if is_local {
@@ -3404,7 +3407,6 @@ impl ChatWidget {
 
         // Start the serve session asynchronously and send it back via AppEvent
         let app_event_tx = self.app_event_tx.clone();
-        let addr_for_msg = addr;
         tokio::spawn(async move {
             match ServeSession::start(config).await {
                 Ok(session) => {
@@ -3420,10 +3422,7 @@ impl ChatWidget {
         });
 
         if is_local {
-            self.add_info_message(
-                format!("Web server starting at http://{addr_for_msg}"),
-                None,
-            );
+            self.add_info_message("Starting local web server...".to_string(), None);
         }
     }
 

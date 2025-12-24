@@ -245,6 +245,25 @@ impl WireGuardTunnel {
         &self.device_name
     }
 
+    /// Get the actual listen port (useful when port 0 was used for ephemeral binding)
+    pub async fn get_listen_port(&self) -> Result<u16, WireGuardError> {
+        let response = self
+            .api
+            .send(gotatun::device::api::command::Get::default())
+            .await
+            .map_err(|e| WireGuardError::ConfigFailed(format!("get status: {e}")))?;
+
+        if let gotatun::device::api::command::Response::Get(get_response) = response {
+            return get_response
+                .listen_port
+                .ok_or_else(|| WireGuardError::ConfigFailed("no listen port in response".into()));
+        }
+
+        Err(WireGuardError::ConfigFailed(
+            "unexpected response type".into(),
+        ))
+    }
+
     /// Get peer status (for monitoring connections)
     pub async fn get_peer_status(&self) -> Result<Option<PeerStatus>, WireGuardError> {
         let response = self

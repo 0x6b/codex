@@ -150,12 +150,12 @@ struct ServeCommand {
     #[clap(flatten)]
     pub config_overrides: CliConfigOverrides,
 
-    /// WireGuard listen port
-    #[arg(long, default_value = "51820")]
+    /// WireGuard listen port (0 = ephemeral)
+    #[arg(long, default_value = "0")]
     pub port: u16,
 
-    /// Web server port
-    #[arg(long, default_value = "8080")]
+    /// Web server port (0 = ephemeral)
+    #[arg(long, default_value = "0")]
     pub web_port: u16,
 
     /// Override auto-detected LAN IP for WireGuard endpoint
