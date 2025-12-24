@@ -419,6 +419,7 @@
         let reasoningBuffer = '';
         let fullReasoningBuffer = '';
         let lastSeq = 0;
+        let workspaceCwd = '';
         let statusHeader = '';
         let transientActivity = '';
         let taskRunning = false;
@@ -691,6 +692,74 @@
             return trimmed;
         }
 
+        function normalizeLineEndings(text) {
+            return String(text || '').replace(/\r\n/g, '\n');
+        }
+
+        function splitLines(text) {
+            const lines = normalizeLineEndings(text).split('\n');
+            if (lines.length > 0 && lines[lines.length - 1] === '') {
+                lines.pop();
+            }
+            return lines;
+        }
+
+        function formatDisplayPath(path) {
+            if (!path) return '';
+            const cwd = workspaceCwd ? workspaceCwd.replace(/\/+$/, '') : '';
+            if (cwd && path === cwd) {
+                return '.';
+            }
+            if (cwd && path.startsWith(`${cwd}/`)) {
+                return path.slice(cwd.length + 1);
+            }
+            return path;
+        }
+
+        function diffLinesFromUnified(unifiedDiff) {
+            const lines = splitLines(unifiedDiff);
+            const output = [];
+            let oldLine = 0;
+            let newLine = 0;
+            let inHunk = false;
+            let sawHunk = false;
+            lines.forEach(line => {
+                if (line.startsWith('@@')) {
+                    const match = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+                    if (match) {
+                        oldLine = parseInt(match[1], 10);
+                        newLine = parseInt(match[2], 10);
+                    }
+                    if (sawHunk) {
+                        output.push('⋮');
+                    }
+                    sawHunk = true;
+                    inHunk = true;
+                    return;
+                }
+                if (!inHunk) return;
+                if (line.startsWith('+') && !line.startsWith('+++')) {
+                    output.push(`${newLine} +${line.slice(1)}`);
+                    newLine += 1;
+                    return;
+                }
+                if (line.startsWith('-') && !line.startsWith('---')) {
+                    output.push(`${oldLine} -${line.slice(1)}`);
+                    oldLine += 1;
+                    return;
+                }
+                if (line.startsWith(' ')) {
+                    output.push(`${newLine}  ${line.slice(1)}`);
+                    oldLine += 1;
+                    newLine += 1;
+                }
+            });
+            if (output.length === 0) {
+                return lines;
+            }
+            return output;
+        }
+
         function isExploringParsed(parsed) {
             if (!Array.isArray(parsed) || parsed.length === 0) return false;
             return parsed.every(item => ['read', 'list_files', 'search'].includes(item.type));
@@ -947,12 +1016,13 @@
             let added = 0;
             let removed = 0;
             if (!change) return { added, removed };
-            if (change.type === 'Add' && change.content) {
-                added = change.content.split('\\n').length;
-            } else if (change.type === 'Delete' && change.content) {
-                removed = change.content.split('\\n').length;
-            } else if (change.type === 'Update' && change.unified_diff) {
-                change.unified_diff.split('\\n').forEach(line => {
+            const type = (change.type || '').toLowerCase();
+            if (type === 'add' && change.content) {
+                added = splitLines(change.content).length;
+            } else if (type === 'delete' && change.content) {
+                removed = splitLines(change.content).length;
+            } else if (type === 'update' && change.unified_diff) {
+                splitLines(change.unified_diff).forEach(line => {
                     if (line.startsWith('+') && !line.startsWith('+++')) added++;
                     if (line.startsWith('-') && !line.startsWith('---')) removed++;
                 });
@@ -960,18 +1030,82 @@
             return { added, removed };
         }
 
+        function diffTextForChange(change) {
+            if (!change) return '';
+            const type = (change.type || '').toLowerCase();
+            if (type === 'add') {
+                return splitLines(change.content).map((line, idx) => `${idx + 1} +${line}`).join('\n');
+            }
+            if (type === 'delete') {
+                return splitLines(change.content).map((line, idx) => `${idx + 1} -${line}`).join('\n');
+            }
+            if (type === 'update') {
+                return diffLinesFromUnified(change.unified_diff || '').join('\n');
+            }
+            return '';
+        }
+
         function appendPatchSummary(changes) {
             const el = createMsgContainer('tool');
-            appendMsgLine(el, '•', escapeHtml('Edited'));
             const entries = Object.entries(changes || {});
             if (entries.length === 0) {
+                appendMsgLine(el, '•', escapeHtml('Edited'));
                 appendMsgLine(el, '  └', escapeHtml('(no changes provided)'));
-            } else {
-                entries.forEach(([path, change]) => {
-                    const { added, removed } = countPatchLines(change);
-                    appendMsgLine(el, '  └', escapeHtml(`${path} (+${added} -${removed})`));
-                });
+                appendMsg(el);
+                return;
             }
+
+            if (entries.length === 1) {
+                const [path, change] = entries[0];
+                const displayPath = formatDisplayPath(path);
+                const movePath = change && change.move_path ? formatDisplayPath(change.move_path) : '';
+                const { added, removed } = countPatchLines(change);
+                const moveSuffix = movePath ? ` → ${movePath}` : '';
+                appendMsgLine(
+                    el,
+                    '•',
+                    escapeHtml(`Edited ${displayPath}${moveSuffix} (+${added} -${removed})`)
+                );
+                const diffText = diffTextForChange(change);
+                if (diffText) {
+                    appendOutputBlock(el, diffText);
+                }
+                appendMsg(el);
+                return;
+            }
+            const totals = entries.reduce(
+                (acc, [, change]) => {
+                    const { added, removed } = countPatchLines(change);
+                    acc.added += added;
+                    acc.removed += removed;
+                    return acc;
+                },
+                { added: 0, removed: 0 }
+            );
+            const fileLabel = entries.length === 1 ? 'file' : 'files';
+            appendMsgLine(
+                el,
+                '•',
+                escapeHtml(`Edited ${entries.length} ${fileLabel} (+${totals.added} -${totals.removed})`)
+            );
+            entries.forEach(([path, change], index) => {
+                if (index > 0) {
+                    appendMsgLine(el, '  ', '');
+                }
+                const displayPath = formatDisplayPath(path);
+                const movePath = change && change.move_path ? formatDisplayPath(change.move_path) : '';
+                const { added, removed } = countPatchLines(change);
+                const moveSuffix = movePath ? ` → ${movePath}` : '';
+                appendMsgLine(
+                    el,
+                    '  └',
+                    escapeHtml(`${displayPath}${moveSuffix} (+${added} -${removed})`)
+                );
+                const diffText = diffTextForChange(change);
+                if (diffText) {
+                    appendOutputBlock(el, diffText);
+                }
+            });
             appendMsg(el);
         }
 
@@ -1281,6 +1415,7 @@
 
             switch (event.type) {
                 case 'session_configured': {
+                    workspaceCwd = event.cwd || '';
                     const el = createMsgContainer('session');
                     const effort = event.reasoning_effort ? ` (reasoning ${event.reasoning_effort})` : '';
                     appendMsgLine(el, '•', escapeHtml(`Model: ${event.model}${effort}`));
