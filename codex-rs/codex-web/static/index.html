@@ -1233,11 +1233,27 @@
                     appendMsgLine(el, '  ', escapeHtml(event.message || ''));
                     const buttons = document.createElement('div');
                     buttons.className = 'approval-buttons';
-                    buttons.innerHTML = `
-                        <button class="btn-approve" onclick="acceptElicitation('${event.id}', '${event.server_name}')">Accept</button>
-                        <button class="btn-reject" onclick="declineElicitation('${event.id}', '${event.server_name}')">Decline</button>
-                        <button class="btn-reject" onclick="cancelElicitation('${event.id}', '${event.server_name}')">Cancel</button>
-                    `;
+                    const acceptBtn = document.createElement('button');
+                    acceptBtn.className = 'btn-approve';
+                    acceptBtn.textContent = 'Accept';
+                    acceptBtn.addEventListener('click', () => {
+                        acceptElicitation(event.id, event.server_name);
+                    });
+                    const declineBtn = document.createElement('button');
+                    declineBtn.className = 'btn-reject';
+                    declineBtn.textContent = 'Decline';
+                    declineBtn.addEventListener('click', () => {
+                        declineElicitation(event.id, event.server_name);
+                    });
+                    const cancelBtn = document.createElement('button');
+                    cancelBtn.className = 'btn-reject';
+                    cancelBtn.textContent = 'Cancel';
+                    cancelBtn.addEventListener('click', () => {
+                        cancelElicitation(event.id, event.server_name);
+                    });
+                    buttons.appendChild(acceptBtn);
+                    buttons.appendChild(declineBtn);
+                    buttons.appendChild(cancelBtn);
                     el.appendChild(buttons);
                     pendingElicitations.set(event.id, el);
                     appendMsg(el);
@@ -1371,8 +1387,7 @@
             if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
 
             lastSubmittedContent = content;
-            eventsEl.appendChild(createMsg('user', '›', escapeHtml(content)));
-            eventsEl.scrollTop = eventsEl.scrollHeight;
+            appendUserMessage(content);
             setActivity('thinking...');
 
             ws.send(JSON.stringify({ type: 'input', content }));
@@ -1385,7 +1400,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ tool_call_id: callId, decision: 'approve' })
             });
-            removeApprovalButtons(callId);
+            resolveApproval(callId, 'approve');
         }
 
         function approveAlways(callId, amendmentStr) {
@@ -1398,7 +1413,7 @@
                     proposed_amendment: amendmentStr
                 })
             });
-            removeApprovalButtons(callId);
+            resolveApproval(callId, 'approve_always');
         }
 
         function abort(callId) {
@@ -1407,16 +1422,58 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ tool_call_id: callId, decision: 'abort', reason: null })
             });
+            resolveApproval(callId, 'abort');
+        }
+
+        function resolveApproval(callId, decision) {
+            const data = pendingApprovals.get(callId);
+            if (data) {
+                appendApprovalDecision(data, decision);
+            }
             removeApprovalButtons(callId);
         }
 
         function removeApprovalButtons(callId) {
-            const el = pendingApprovals.get(callId);
+            const data = pendingApprovals.get(callId);
+            if (!data) return;
+            const el = data.element;
             if (el) {
                 el.querySelector('.approval-buttons')?.remove();
                 el.querySelector('.approval-info')?.remove();
-                pendingApprovals.delete(callId);
             }
+            pendingApprovals.delete(callId);
+        }
+
+        function resolveElicitation(requestId, serverName, decision) {
+            fetch('/api/elicitation', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    server_name: serverName,
+                    request_id: requestId,
+                    decision
+                })
+            });
+            removeElicitationButtons(requestId);
+        }
+
+        function acceptElicitation(requestId, serverName) {
+            resolveElicitation(requestId, serverName, 'accept');
+        }
+
+        function declineElicitation(requestId, serverName) {
+            resolveElicitation(requestId, serverName, 'decline');
+        }
+
+        function cancelElicitation(requestId, serverName) {
+            resolveElicitation(requestId, serverName, 'cancel');
+        }
+
+        function removeElicitationButtons(requestId) {
+            const el = pendingElicitations.get(requestId);
+            if (!el) return;
+            el.querySelector('.approval-buttons')?.remove();
+            pendingElicitations.delete(requestId);
         }
 
         sendBtn.addEventListener('click', sendInput);

@@ -294,6 +294,7 @@ fn create_router(
     let api_routes = Router::new()
         .route("/api/input", post(api::post_input))
         .route("/api/approvals", post(api::post_approval))
+        .route("/api/elicitation", post(api::post_elicitation))
         .route("/api/session", get(api::get_session))
         .route("/api/transcript", get(api::get_transcript))
         .with_state(app_state);

@@ -33,6 +33,7 @@ chrono = { workspace = true }
 
 # Internal
 codex-protocol = { workspace = true }
+mcp-types = { workspace = true }
 
 # Embed static files
 include_dir = { workspace = true }

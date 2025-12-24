@@ -2085,6 +2085,7 @@ dependencies = [
  "futures",
  "include_dir",
  "log",
+ "mcp-types",
  "mime_guess",
  "serde",
  "serde_json",

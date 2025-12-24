@@ -101,6 +101,7 @@ The web UI provides:
 - **Command execution monitoring**: View bash commands being executed and their output
 - **File operation tracking**: See which files are being read, written, or edited
 - **Approval interface**: Approve or reject tool calls remotely
+- **MCP elicitation**: Accept, decline, or cancel MCP server requests
 - **User input**: Send new prompts to Codex from your phone
 
 ## Security Model

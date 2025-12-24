@@ -5,14 +5,16 @@ use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use codex_protocol::approvals::ElicitationAction;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ReviewDecision;
+use codex_protocol::user_input::UserInput;
+use mcp_types::RequestId;
 use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
 
 use crate::events::EventLog;
-use crate::events::ServerEvent;
 use crate::websocket::WebSocketState;
 
 /// POST /api/input request body
@@ -31,6 +33,15 @@ pub struct ApprovalRequest {
     /// Optional proposed amendment for ApproveAlways decision
     #[serde(default)]
     pub proposed_amendment: Option<String>,
+}
+
+/// POST /api/elicitation request body
+#[derive(Debug, Deserialize)]
+pub struct ElicitationDecisionRequest {
+    pub server_name: String,
+    #[serde(alias = "id")]
+    pub request_id: RequestId,
+    pub decision: ElicitationAction,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -67,19 +78,60 @@ pub struct ApiResponse {
 
 /// POST /api/input - Send input to Codex
 pub async fn post_input(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(req): Json<InputRequest>,
 ) -> impl IntoResponse {
     log::debug!("API: Received input: {}", req.content);
 
-    // TODO: Route to Codex input handler
-    // For now, just acknowledge receipt
+    let ws_state = match &state.ws_state {
+        Some(ws) => ws,
+        None => {
+            log::error!("No WebSocket state available for input handling");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiResponse {
+                    success: false,
+                    message: Some("Input handling not available".to_string()),
+                }),
+            );
+        }
+    };
+
+    let content = req.content.trim().to_string();
+    if content.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse {
+                success: false,
+                message: Some("Input cannot be empty".to_string()),
+            }),
+        );
+    }
+
+    if let Err(e) = ws_state.send_op(Op::UserInput {
+        items: vec![UserInput::Text {
+            text: content.clone(),
+        }],
+    }) {
+        log::error!("Failed to send input: {e}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse {
+                success: false,
+                message: Some(format!("Failed to send input: {e}")),
+            }),
+        );
+    }
+
+    if let Err(e) = ws_state.send_op(Op::AddToHistory { text: content }) {
+        log::warn!("Failed to add input to history: {e}");
+    }
 
     (
         StatusCode::ACCEPTED,
         Json(ApiResponse {
             success: true,
-            message: Some("Input received".to_string()),
+            message: None,
         }),
     )
 }
@@ -209,6 +261,56 @@ pub async fn post_approval(
         .write()
         .await
         .remove(&req.tool_call_id);
+
+    (
+        StatusCode::OK,
+        Json(ApiResponse {
+            success: true,
+            message: None,
+        }),
+    )
+}
+
+/// POST /api/elicitation - Resolve MCP elicitation request
+pub async fn post_elicitation(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ElicitationDecisionRequest>,
+) -> impl IntoResponse {
+    log::debug!(
+        "API: Received elicitation decision {decision:?} for {server_name} ({request_id:?})",
+        decision = req.decision,
+        server_name = req.server_name,
+        request_id = req.request_id
+    );
+
+    let ws_state = match &state.ws_state {
+        Some(ws) => ws,
+        None => {
+            log::error!("No WebSocket state available for elicitation handling");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiResponse {
+                    success: false,
+                    message: Some("Elicitation handling not available".to_string()),
+                }),
+            );
+        }
+    };
+
+    if let Err(e) = ws_state.send_op(Op::ResolveElicitation {
+        server_name: req.server_name,
+        request_id: req.request_id,
+        decision: req.decision,
+    }) {
+        log::error!("Failed to send elicitation decision: {e}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse {
+                success: false,
+                message: Some(format!("Failed to send elicitation decision: {e}")),
+            }),
+        );
+    }
 
     (
         StatusCode::OK,
