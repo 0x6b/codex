@@ -31,7 +31,6 @@ use std::path::PathBuf;
 use supports_color::Stream;
 
 mod mcp_cmd;
-mod serve;
 #[cfg(not(windows))]
 mod wsl_paths;
 
@@ -84,9 +83,6 @@ enum Subcommand {
 
     /// Run a code review non-interactively.
     Review(ReviewArgs),
-
-    /// [experimental] Run Codex with a WireGuard tunnel for remote access from phone/tablet.
-    Serve(ServeCommand),
 
     /// Manage login.
     Login(LoginCommand),
@@ -142,33 +138,6 @@ struct CompletionCommand {
     /// Shell to generate completions for
     #[clap(value_enum, default_value_t = Shell::Bash)]
     shell: Shell,
-}
-
-/// Serve mode: run Codex with remote access via WireGuard tunnel
-#[derive(Debug, Parser)]
-struct ServeCommand {
-    #[clap(flatten)]
-    pub config_overrides: CliConfigOverrides,
-
-    /// WireGuard listen port (0 = ephemeral)
-    #[arg(long, default_value = "0")]
-    pub port: u16,
-
-    /// Web server port (0 = ephemeral)
-    #[arg(long, default_value = "0")]
-    pub web_port: u16,
-
-    /// Override auto-detected LAN IP for WireGuard endpoint
-    #[arg(long)]
-    pub endpoint: Option<String>,
-
-    /// Local mode: bind to localhost without WireGuard tunnel (for testing)
-    #[arg(long)]
-    pub local: bool,
-
-    /// Run TUI alongside web server (shows agent activity in terminal)
-    #[arg(long)]
-    pub tui: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -500,13 +469,6 @@ async fn cli_main(codex_linux_sandbox_exe: Option<PathBuf>) -> anyhow::Result<()
                 root_config_overrides.clone(),
             );
             codex_exec::run_main(exec_cli, codex_linux_sandbox_exe).await?;
-        }
-        Some(Subcommand::Serve(mut serve_cli)) => {
-            prepend_config_flags(
-                &mut serve_cli.config_overrides,
-                root_config_overrides.clone(),
-            );
-            serve::run_serve(serve_cli).await?;
         }
         Some(Subcommand::McpServer) => {
             codex_mcp_server::run_main(codex_linux_sandbox_exe, root_config_overrides).await?;
