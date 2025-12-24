@@ -1284,9 +1284,6 @@ impl App {
             AppEvent::ServeSessionStarted { session } => {
                 self.chat_widget.on_serve_session_started(session);
             }
-            AppEvent::StopWebServer => {
-                self.chat_widget.stop_web_server();
-            }
         }
         Ok(true)
     }

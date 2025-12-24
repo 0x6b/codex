@@ -1806,9 +1806,6 @@ impl ChatWidget {
             SlashCommand::Serve => {
                 self.show_serve_mode_picker();
             }
-            SlashCommand::ServeStop => {
-                self.app_event_tx.send(AppEvent::StopWebServer);
-            }
             SlashCommand::Rollout => {
                 if let Some(path) = self.rollout_path() {
                     self.add_info_message(
@@ -3427,24 +3424,6 @@ impl ChatWidget {
                 format!("Web server starting at http://{addr_for_msg}"),
                 None,
             );
-        }
-    }
-
-    /// Stop the web server
-    pub(crate) fn stop_web_server(&mut self) {
-        if let Some(session) = self.serve_session.take() {
-            let bound_addr = session.bound_addr();
-            tracing::info!("Stopping web server at {}", bound_addr);
-
-            // Stop the session asynchronously
-            tokio::spawn(async move {
-                session.stop().await;
-            });
-
-            self.add_info_message("Web server stopped.".to_string(), None);
-            self.frame_requester.schedule_frame();
-        } else {
-            self.add_info_message("No web server is running.".to_string(), None);
         }
     }
 

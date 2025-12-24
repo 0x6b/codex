@@ -214,9 +214,6 @@ pub enum AppEvent {
         /// The serve session
         session: codex_serve::ServeSession,
     },
-
-    /// Stop the web server
-    StopWebServer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
