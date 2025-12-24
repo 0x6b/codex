@@ -356,6 +356,7 @@
         const terminalWaits = new Map();
         const mcpStartupStatus = new Map();
         const unifiedExecSessions = new Map();
+        let activeExploringGroup = null;
 
         marked.setOptions({ breaks: true, gfm: true });
 
@@ -528,6 +529,38 @@
         function isExploringParsed(parsed) {
             if (!Array.isArray(parsed) || parsed.length === 0) return false;
             return parsed.every(item => ['read', 'list_files', 'search'].includes(item.type));
+        }
+
+        function formatExploringCalls(calls) {
+            const lines = [];
+            if (!Array.isArray(calls)) return lines;
+            let idx = 0;
+            while (idx < calls.length) {
+                const parsed = Array.isArray(calls[idx]) ? calls[idx] : [];
+                const readsOnly = parsed.length > 0 && parsed.every(item => item.type === 'read');
+                if (readsOnly) {
+                    const names = [];
+                    let cursor = idx;
+                    while (cursor < calls.length) {
+                        const next = Array.isArray(calls[cursor]) ? calls[cursor] : [];
+                        const nextReadsOnly = next.length > 0 && next.every(item => item.type === 'read');
+                        if (!nextReadsOnly) break;
+                        next.forEach(item => {
+                            if (item.name) names.push(item.name);
+                        });
+                        cursor += 1;
+                    }
+                    const unique = Array.from(new Set(names)).filter(Boolean);
+                    if (unique.length > 0) {
+                        lines.push({ title: 'Read', detail: unique.join(', ') });
+                    }
+                    idx = cursor;
+                    continue;
+                }
+                lines.push(...formatExploringLines(parsed));
+                idx += 1;
+            }
+            return lines;
         }
 
         function formatExploringLines(parsed) {
@@ -876,20 +909,46 @@
             }
         }
 
+        function renderExploringGroupLines(group) {
+            if (!group || !group.linesContainer) return;
+            group.linesContainer.innerHTML = '';
+            const lines = formatExploringCalls(group.calls);
+            lines.forEach(line => {
+                appendMsgLine(group.linesContainer, '  └', escapeHtml(`${line.title} ${line.detail}`));
+            });
+        }
+
         function handleExecBegin(event) {
             setActivity('running...');
             const exploring = isExploringParsed(event.parsed_cmd) && event.source !== 'user_shell';
-            const el = createMsgContainer('tool');
             if (exploring) {
-                const header = appendMsgLine(el, '•', escapeHtml('Exploring'));
-                const lines = formatExploringLines(event.parsed_cmd);
-                lines.forEach(line => {
-                    appendMsgLine(el, '  └', escapeHtml(`${line.title} ${line.detail}`));
-                });
-                appendMsg(el);
-                execCalls.set(event.call_id, { kind: 'exploring', el, header, parsed: event.parsed_cmd });
+                let group = activeExploringGroup;
+                if (!group) {
+                    const el = createMsgContainer('tool');
+                    const header = appendMsgLine(el, '•', escapeHtml('Exploring'));
+                    const linesContainer = document.createElement('div');
+                    el.appendChild(linesContainer);
+                    appendMsg(el);
+                    group = {
+                        el,
+                        header,
+                        linesContainer,
+                        calls: [],
+                        activeCount: 0,
+                    };
+                    activeExploringGroup = group;
+                }
+                if (group.activeCount === 0) {
+                    group.header.innerHTML = escapeHtml('Exploring');
+                }
+                group.calls.push(event.parsed_cmd || []);
+                group.activeCount += 1;
+                renderExploringGroupLines(group);
+                execCalls.set(event.call_id, { kind: 'exploring', group });
                 return;
             }
+            activeExploringGroup = null;
+            const el = createMsgContainer('tool');
             const header = appendMsgLine(el, '•', escapeHtml(execHeaderText(event, 'start')));
             appendMsg(el);
             execCalls.set(event.call_id, {
@@ -906,7 +965,13 @@
             setActivity('');
             const record = execCalls.get(event.call_id);
             if (record && record.kind === 'exploring') {
-                record.header.innerHTML = escapeHtml('Explored');
+                const group = record.group;
+                if (group) {
+                    group.activeCount = Math.max(0, group.activeCount - 1);
+                    if (group.activeCount === 0) {
+                        group.header.innerHTML = escapeHtml('Explored');
+                    }
+                }
                 execCalls.delete(event.call_id);
                 return;
             }
