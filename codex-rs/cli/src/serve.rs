@@ -43,12 +43,39 @@ pub struct TunnelConfig {
 pub struct TunnelHandle {
     child: Child,
     pub config: TunnelConfig,
+    /// Write end of pipe - kept open to detect parent death in tunnel
+    /// When this is dropped, the tunnel will detect EOF and shut down
+    #[cfg(unix)]
+    _parent_pipe: std::os::unix::io::OwnedFd,
 }
 
 impl TunnelHandle {
     /// Spawn the codex-tunnel helper via sudo
+    #[cfg(unix)]
     pub fn spawn(cmd: &ServeCommand) -> anyhow::Result<Self> {
+        use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+
         let tunnel_path = find_tunnel_binary()?;
+
+        // Create a pipe for parent death detection
+        // When the CLI dies, the write end closes, and tunnel detects EOF on read end
+        let (read_fd, write_fd) = {
+            let mut fds = [0i32; 2];
+            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+                anyhow::bail!("Failed to create pipe: {}", std::io::Error::last_os_error());
+            }
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+        };
+
+        // Clear close-on-exec flag on read end so sudo/tunnel inherits it
+        unsafe {
+            let flags = libc::fcntl(read_fd.as_raw_fd(), libc::F_GETFD);
+            if flags != -1 {
+                libc::fcntl(read_fd.as_raw_fd(), libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+            }
+        }
+
+        let read_fd_num = read_fd.as_raw_fd();
 
         // Add spacing before password prompt for better terminal recovery
         eprintln!();
@@ -63,6 +90,8 @@ impl TunnelHandle {
             cmd.port.to_string(),
             "--web-port".to_string(),
             cmd.web_port.to_string(),
+            "--parent-fd".to_string(),
+            read_fd_num.to_string(),
         ];
 
         if !cmd.no_qr {
@@ -81,6 +110,9 @@ impl TunnelHandle {
             .stderr(Stdio::inherit()) // Pass tunnel logs through
             .spawn()
             .map_err(|e| anyhow::anyhow!("Failed to spawn sudo: {e}"))?;
+
+        // Close read end in parent - only tunnel needs it
+        drop(read_fd);
 
         // Read JSON config from stdout (single line)
         let stdout = child
@@ -109,7 +141,17 @@ impl TunnelHandle {
 
         eprintln!("Tunnel ready: {}", config.web_url);
 
-        Ok(Self { child, config })
+        Ok(Self {
+            child,
+            config,
+            _parent_pipe: write_fd,
+        })
+    }
+
+    /// Spawn the codex-tunnel helper via sudo (non-unix stub)
+    #[cfg(not(unix))]
+    pub fn spawn(_cmd: &ServeCommand) -> anyhow::Result<Self> {
+        anyhow::bail!("Tunnel mode is only supported on Unix systems")
     }
 
     /// Send SIGTERM to the tunnel process

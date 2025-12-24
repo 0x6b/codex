@@ -77,6 +77,11 @@ enum Command {
         /// Web server port (for constructing web_url in config)
         #[arg(long, default_value = "8080")]
         web_port: u16,
+
+        /// File descriptor to monitor for parent process death
+        /// When this FD becomes readable (EOF), the tunnel shuts down
+        #[arg(long)]
+        parent_fd: Option<i32>,
     },
 
     /// Tear down tunnel (optional - usually just kill the process)
@@ -121,9 +126,10 @@ async fn main() {
             address,
             endpoint,
             web_port,
+            parent_fd,
         } => {
             if let Err(e) =
-                run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port).await
+                run_tunnel(json, qr, port, &address, endpoint.as_deref(), web_port, parent_fd).await
             {
                 eprintln!("codex-tunnel: error: {e}");
                 std::process::exit(1);
@@ -143,6 +149,7 @@ async fn run_tunnel(
     address: &str,
     endpoint: Option<&str>,
     web_port: u16,
+    parent_fd: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Must be root
     #[cfg(unix)]
@@ -224,7 +231,7 @@ async fn run_tunnel(
     log::info!("Tunnel ready, waiting for connections...");
 
     // 7. Monitor connection status while waiting for shutdown
-    monitor_and_wait(&tunnel).await;
+    monitor_and_wait(&tunnel, parent_fd).await;
 
     log::info!("Shutting down...");
 
@@ -233,7 +240,7 @@ async fn run_tunnel(
 }
 
 /// Monitor peer connection status while waiting for shutdown signal
-async fn monitor_and_wait(tunnel: &WireGuardTunnel) {
+async fn monitor_and_wait(tunnel: &WireGuardTunnel, parent_fd: Option<i32>) {
     use std::time::Duration;
     use tokio::time::interval;
 
@@ -242,10 +249,35 @@ async fn monitor_and_wait(tunnel: &WireGuardTunnel) {
     let mut last_rx_bytes = 0u64;
     let mut last_tx_bytes = 0u64;
 
+    // Set up parent death detection if FD was provided
+    #[cfg(unix)]
+    let parent_pipe = parent_fd.map(|fd| {
+        use std::os::unix::io::FromRawFd;
+        // Safety: fd is passed from parent and should be valid
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        tokio::io::unix::AsyncFd::new(file)
+    });
+
     loop {
         tokio::select! {
             _ = shutdown_signal() => {
                 break;
+            }
+            // Monitor parent pipe for EOF (parent process died)
+            result = async {
+                #[cfg(unix)]
+                if let Some(Ok(ref async_fd)) = parent_pipe {
+                    // Wait for readable (EOF when parent dies)
+                    let _ = async_fd.readable().await;
+                    return true;
+                }
+                // No parent_fd or not unix - never triggers
+                std::future::pending::<bool>().await
+            } => {
+                if result {
+                    log::info!("Parent process died (pipe closed), shutting down...");
+                    break;
+                }
             }
             _ = check_interval.tick() => {
                 match tunnel.get_peer_status().await {

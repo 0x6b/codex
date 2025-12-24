@@ -354,12 +354,47 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result
     let tunnel_path = find_tunnel_binary()?;
 
     // Temporarily restore terminal for sudo password prompt
+    tui::restore()?;
     let mut stderr = std::io::stderr();
     let _ = writeln!(stderr, "\n[Suspending TUI for tunnel setup...]\n");
-    tui::restore()?;
+    let _ = stderr.flush();
+
+    // Create pipe for parent death detection
+    // When TUI process exits, the write-end closes, tunnel detects EOF
+    #[cfg(unix)]
+    let (parent_fd_arg, _read_fd_guard) = {
+        use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+
+        let (read_fd, write_fd) = {
+            let mut fds = [0i32; 2];
+            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+                return Err(color_eyre::eyre::eyre!(
+                    "Failed to create pipe: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+        };
+
+        // Clear close-on-exec on read end so sudo/tunnel inherits it
+        unsafe {
+            let flags = libc::fcntl(read_fd.as_raw_fd(), libc::F_GETFD);
+            if flags != -1 {
+                libc::fcntl(read_fd.as_raw_fd(), libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+            }
+        }
+
+        let read_fd_num = read_fd.as_raw_fd();
+
+        // Leak write-end so it stays open until process exits
+        // When process exits, OS closes it, tunnel detects EOF
+        let _ = write_fd.into_raw_fd();
+
+        (read_fd_num.to_string(), read_fd)
+    };
 
     // Spawn sudo codex-tunnel
-    let args = vec![
+    let mut args = vec![
         tunnel_path.to_string_lossy().to_string(),
         "up".to_string(),
         "--json".to_string(),
@@ -368,6 +403,12 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result
         web_port.to_string(),
     ];
 
+    #[cfg(unix)]
+    {
+        args.push("--parent-fd".to_string());
+        args.push(parent_fd_arg);
+    }
+
     let mut child = Command::new("sudo")
         .args(&args)
         .stdin(Stdio::inherit()) // For sudo password prompt
@@ -375,6 +416,10 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui, web_port: u16) -> Result
         .stderr(Stdio::inherit()) // Pass tunnel logs through
         .spawn()
         .map_err(|e| color_eyre::eyre::eyre!("Failed to spawn sudo: {}", e))?;
+
+    // Close read end in parent - only tunnel needs it
+    #[cfg(unix)]
+    drop(_read_fd_guard);
 
     // Read JSON config from stdout (single line)
     let stdout = child
