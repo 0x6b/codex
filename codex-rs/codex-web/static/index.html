@@ -100,7 +100,8 @@
 
         .msg-prefix {
             flex-shrink: 0;
-            width: 2ch;
+            min-width: 2ch;
+            white-space: pre;
             color: var(--dim);
         }
 
@@ -192,6 +193,10 @@
         .msg.tool .tool-cmd {
             color: var(--dim);
             margin-left: 4px;
+        }
+
+        .tool-title {
+            font-weight: 700;
         }
 
         .msg.tool.success .msg-prefix { color: var(--green); }
@@ -659,6 +664,10 @@
             return command.map(shellEscape).join(' ');
         }
 
+        function renderToolTitle(text) {
+            return `<span class="tool-title">${escapeHtml(text)}</span>`;
+        }
+
         function stripShellCommand(command) {
             if (!Array.isArray(command) || command.length === 0) return '';
             const shell = command[0];
@@ -1073,7 +1082,7 @@
             const el = createMsgContainer('tool');
             const entries = Object.entries(changes || {});
             if (entries.length === 0) {
-                appendMsgLine(el, '•', escapeHtml('Edited'));
+                appendMsgLine(el, '•', renderToolTitle('Edited'));
                 appendMsgLine(el, '  └', escapeHtml('(no changes provided)'));
                 appendMsg(el);
                 return;
@@ -1088,7 +1097,7 @@
                 appendMsgLine(
                     el,
                     '•',
-                    escapeHtml(`Edited ${displayPath}${moveSuffix} (+${added} -${removed})`)
+                    `${renderToolTitle('Edited')} ${escapeHtml(`${displayPath}${moveSuffix} (+${added} -${removed})`)}`
                 );
                 const diffText = diffTextForChange(change);
                 if (diffText) {
@@ -1110,7 +1119,7 @@
             appendMsgLine(
                 el,
                 '•',
-                escapeHtml(`Edited ${entries.length} ${fileLabel} (+${totals.added} -${totals.removed})`)
+                `${renderToolTitle('Edited')} ${escapeHtml(`${entries.length} ${fileLabel} (+${totals.added} -${totals.removed})`)}`
             );
             entries.forEach(([path, change], index) => {
                 if (index > 0) {
@@ -1223,6 +1232,21 @@
             return phase === 'end' ? `Ran ${command}` : `Running ${command}`;
         }
 
+        function execHeaderHtml(event, phase) {
+            const command = stripShellCommand(event.command || []);
+            const source = event.source || 'agent';
+            if (source === 'unified_exec_interaction') {
+                return escapeHtml(execHeaderText(event, phase));
+            }
+            const title = source === 'user_shell'
+                ? (phase === 'end' ? 'You ran' : 'Running')
+                : (phase === 'end' ? 'Ran' : 'Running');
+            if (!command) {
+                return renderToolTitle(title);
+            }
+            return `${renderToolTitle(title)} ${escapeHtml(command)}`;
+        }
+
         function appendOutputBlock(container, output) {
             const formatted = formatOutput(output, 'bash');
             const lineCount = output.split('\\n').length;
@@ -1257,7 +1281,7 @@
                 let group = activeExploringGroup;
                 if (!group) {
                     const el = createMsgContainer('tool');
-                    const header = appendMsgLine(el, '•', escapeHtml('Exploring'));
+                    const header = appendMsgLine(el, '•', renderToolTitle('Exploring'));
                     const linesContainer = document.createElement('div');
                     el.appendChild(linesContainer);
                     appendMsg(el);
@@ -1271,7 +1295,7 @@
                     activeExploringGroup = group;
                 }
                 if (group.activeCount === 0) {
-                    group.header.innerHTML = escapeHtml('Exploring');
+                    group.header.innerHTML = renderToolTitle('Exploring');
                 }
                 group.calls.push(event.parsed_cmd || []);
                 group.activeCount += 1;
@@ -1281,7 +1305,7 @@
             }
             activeExploringGroup = null;
             const el = createMsgContainer('tool');
-            const header = appendMsgLine(el, '•', escapeHtml(execHeaderText(event, 'start')));
+            const header = appendMsgLine(el, '•', execHeaderHtml(event, 'start'));
             appendMsg(el);
             execCalls.set(event.call_id, {
                 kind: 'command',
@@ -1301,7 +1325,7 @@
                 if (group) {
                     group.activeCount = Math.max(0, group.activeCount - 1);
                     if (group.activeCount === 0) {
-                        group.header.innerHTML = escapeHtml('Explored');
+                        group.header.innerHTML = renderToolTitle('Explored');
                     }
                 }
                 execCalls.delete(event.call_id);
@@ -1309,7 +1333,7 @@
             }
             const el = record ? record.el : createMsgContainer('tool');
             const header = record ? record.header : appendMsgLine(el, '•', '');
-            header.innerHTML = escapeHtml(execHeaderText({
+            header.innerHTML = execHeaderHtml({
                 command: record?.command || event.command,
                 source: record?.source || event.source,
                 interaction_input: record?.interactionInput || event.interaction_input,
