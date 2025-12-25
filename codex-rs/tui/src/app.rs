@@ -62,6 +62,9 @@ use std::time::Duration;
 use tokio::select;
 use tokio::sync::mpsc::unbounded_channel;
 
+#[cfg(feature = "serve")]
+use which::which;
+
 #[cfg(not(debug_assertions))]
 use crate::history_cell::UpdateAvailableHistoryCell;
 
@@ -323,10 +326,12 @@ pub(crate) struct App {
     skip_world_writable_scan_once: bool,
 
     /// PID of the running tunnel process (to kill on exit)
+    #[cfg(feature = "serve")]
     tunnel_pid: Option<u32>,
 }
 
 /// Tunnel configuration received from codex-tunnel
+#[cfg(feature = "serve")]
 #[derive(Debug, serde::Deserialize)]
 #[allow(dead_code)]
 pub struct TunnelConfig {
@@ -341,6 +346,7 @@ pub struct TunnelConfig {
 }
 
 /// Result of spawning tunnel - includes child handle for cleanup
+#[cfg(feature = "serve")]
 struct TunnelSpawnResult {
     config: TunnelConfig,
     child_pid: u32,
@@ -351,6 +357,7 @@ struct TunnelSpawnResult {
 /// This temporarily restores the terminal to allow the user to enter their
 /// sudo password, then resumes the TUI after the tunnel is started.
 /// Returns the config and child PID so the tunnel can be killed on exit.
+#[cfg(feature = "serve")]
 async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui) -> Result<TunnelSpawnResult> {
     use std::io::BufRead;
     use std::io::BufReader;
@@ -424,6 +431,7 @@ async fn spawn_tunnel_with_suspend(_tui: &mut tui::Tui) -> Result<TunnelSpawnRes
 }
 
 /// Find the codex-tunnel binary
+#[cfg(feature = "serve")]
 fn find_tunnel_binary() -> Result<PathBuf> {
     // Try same directory as current executable
     if let Ok(current_exe) = std::env::current_exe()
@@ -436,7 +444,7 @@ fn find_tunnel_binary() -> Result<PathBuf> {
     }
 
     // Try which to find in PATH
-    if let Ok(path) = which::which("codex-tunnel") {
+    if let Ok(path) = which("codex-tunnel") {
         return Ok(path);
     }
 
@@ -583,6 +591,7 @@ impl App {
             pending_update_action: None,
             suppress_shutdown_complete: false,
             skip_world_writable_scan_once: false,
+            #[cfg(feature = "serve")]
             tunnel_pid: None,
         };
 
@@ -638,6 +647,7 @@ impl App {
         tui.terminal.clear()?;
 
         // Kill tunnel process if running
+        #[cfg(feature = "serve")]
         if let Some(pid) = app.tunnel_pid {
             tracing::info!(pid, "Killing tunnel process");
             #[cfg(unix)]
@@ -1279,9 +1289,11 @@ impl App {
                     ));
                 }
             },
+            #[cfg(feature = "serve")]
             AppEvent::StartLocalWebServer => {
                 self.chat_widget.start_web_server_local();
             }
+            #[cfg(feature = "serve")]
             AppEvent::StartTunnel => {
                 // Spawn tunnel with terminal suspension for sudo prompt
                 match spawn_tunnel_with_suspend(tui).await {
@@ -1302,6 +1314,7 @@ impl App {
                     }
                 }
             }
+            #[cfg(feature = "serve")]
             AppEvent::TunnelStarted {
                 wg_ip,
                 listen_port,
@@ -1315,9 +1328,11 @@ impl App {
                     client_config,
                 );
             }
+            #[cfg(feature = "serve")]
             AppEvent::TunnelFailed { error } => {
                 self.chat_widget.on_tunnel_failed(error);
             }
+            #[cfg(feature = "serve")]
             AppEvent::ServeSessionStarted { session } => {
                 self.chat_widget.on_serve_session_started(session);
             }
@@ -1575,6 +1590,7 @@ mod tests {
             pending_update_action: None,
             suppress_shutdown_complete: false,
             skip_world_writable_scan_once: false,
+            #[cfg(feature = "serve")]
             tunnel_pid: None,
         }
     }
@@ -1616,6 +1632,7 @@ mod tests {
                 pending_update_action: None,
                 suppress_shutdown_complete: false,
                 skip_world_writable_scan_once: false,
+                #[cfg(feature = "serve")]
                 tunnel_pid: None,
             },
             rx,

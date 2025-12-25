@@ -409,8 +409,11 @@ async fn make_chatwidget_manual(
         current_rollout_path: None,
         external_editor_state: ExternalEditorState::Closed,
         last_local_submission: None,
+        #[cfg(feature = "serve")]
         serve_session: None,
+        #[cfg(feature = "serve")]
         pending_tunnel_config: None,
+        #[cfg(feature = "serve")]
         active_tunnel_info: None,
     };
     (widget, rx, op_rx)

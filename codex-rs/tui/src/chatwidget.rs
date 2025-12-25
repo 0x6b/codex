@@ -85,7 +85,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 use tracing::debug;
 
+#[cfg(feature = "serve")]
 use codex_serve::ServeConfig;
+#[cfg(feature = "serve")]
 use codex_serve::ServeSession;
 
 use crate::app_event::AppEvent;
@@ -100,6 +102,7 @@ use crate::bottom_pane::InputResult;
 use crate::bottom_pane::SelectionAction;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+#[cfg(feature = "serve")]
 use crate::bottom_pane::TunnelConfigView;
 use crate::bottom_pane::custom_prompt_view::CustomPromptView;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
@@ -376,10 +379,13 @@ pub(crate) struct ChatWidget {
     // Last locally submitted message (for deduplication when syncing)
     last_local_submission: Option<String>,
     // Serve session for /serve command (None if not serving)
+    #[cfg(feature = "serve")]
     serve_session: Option<ServeSession>,
     /// Pending tunnel info: (client_config, wg_ip) for showing popup after web server binds
+    #[cfg(feature = "serve")]
     pending_tunnel_config: Option<(String, String)>,
     /// Active tunnel info: (client_config, web_url) for re-displaying the connection dialog
+    #[cfg(feature = "serve")]
     active_tunnel_info: Option<(String, String)>,
 }
 
@@ -1496,8 +1502,11 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
+            #[cfg(feature = "serve")]
             serve_session: None,
+            #[cfg(feature = "serve")]
             pending_tunnel_config: None,
+            #[cfg(feature = "serve")]
             active_tunnel_info: None,
         };
 
@@ -1587,8 +1596,11 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             last_local_submission: None,
+            #[cfg(feature = "serve")]
             serve_session: None,
+            #[cfg(feature = "serve")]
             pending_tunnel_config: None,
+            #[cfg(feature = "serve")]
             active_tunnel_info: None,
         };
 
@@ -1812,6 +1824,7 @@ impl ChatWidget {
             SlashCommand::Mcp => {
                 self.add_mcp_output();
             }
+            #[cfg(feature = "serve")]
             SlashCommand::Serve => {
                 self.show_serve_mode_picker();
             }
@@ -2026,6 +2039,7 @@ impl ChatWidget {
         let Event { id, msg } = event;
 
         // Broadcast event to web clients if serve session is running
+        #[cfg(feature = "serve")]
         if let Some(ref session) = self.serve_session {
             let session_id = self
                 .conversation_id
@@ -3323,6 +3337,7 @@ impl ChatWidget {
         }
     }
 
+    #[cfg(feature = "serve")]
     /// Show the serve mode picker (local vs tunnel)
     fn show_serve_mode_picker(&mut self) {
         if self.serve_session.is_some() {
@@ -3370,12 +3385,14 @@ impl ChatWidget {
         });
     }
 
+    #[cfg(feature = "serve")]
     /// Start the web server in local mode (localhost)
     pub(crate) fn start_web_server_local(&mut self) {
         // Use port 0 for ephemeral binding
         self.start_web_server_with_addr("127.0.0.1:0", true);
     }
 
+    #[cfg(feature = "serve")]
     /// Called when tunnel started successfully
     pub(crate) fn on_tunnel_started(
         &mut self,
@@ -3399,6 +3416,7 @@ impl ChatWidget {
         self.start_web_server_tunnel(wg_ip);
     }
 
+    #[cfg(feature = "serve")]
     /// Called when serve session has successfully started
     pub(crate) fn on_serve_session_started(&mut self, session: ServeSession) {
         let bound_addr = session.bound_addr();
@@ -3421,6 +3439,7 @@ impl ChatWidget {
         self.frame_requester.schedule_frame();
     }
 
+    #[cfg(feature = "serve")]
     /// Called when tunnel failed to start
     pub(crate) fn on_tunnel_failed(&mut self, error: String) {
         // Clear any pending tunnel config
@@ -3428,6 +3447,7 @@ impl ChatWidget {
         self.add_error_message(format!("Failed to start tunnel: {error}"));
     }
 
+    #[cfg(feature = "serve")]
     /// Start the web server in tunnel mode (binds to 0.0.0.0, WireGuard provides security)
     fn start_web_server_tunnel(&mut self, _wg_ip: String) {
         if self.serve_session.is_some() {
@@ -3468,6 +3488,7 @@ impl ChatWidget {
         });
     }
 
+    #[cfg(feature = "serve")]
     /// Start the web server with a specific address
     fn start_web_server_with_addr(&mut self, addr: &str, is_local: bool) {
         if self.serve_session.is_some() {

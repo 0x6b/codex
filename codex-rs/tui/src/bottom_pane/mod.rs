@@ -36,7 +36,9 @@ pub(crate) use list_selection_view::SelectionViewParams;
 mod feedback_view;
 pub(crate) use feedback_view::feedback_selection_params;
 pub(crate) use feedback_view::feedback_upload_consent_params;
+#[cfg(feature = "serve")]
 mod tunnel_config_view;
+#[cfg(feature = "serve")]
 pub(crate) use tunnel_config_view::TunnelConfigView;
 mod paste_burst;
 pub mod popup_consts;

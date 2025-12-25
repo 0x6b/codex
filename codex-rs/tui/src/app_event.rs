@@ -186,13 +186,16 @@ pub enum AppEvent {
     LaunchExternalEditor,
 
     /// Start the web server in local mode (localhost)
+    #[cfg(feature = "serve")]
     StartLocalWebServer,
 
     /// Request to start a WireGuard tunnel for /serve command.
     /// This will temporarily suspend the TUI for sudo password prompt.
+    #[cfg(feature = "serve")]
     StartTunnel,
 
     /// Tunnel started successfully with configuration.
+    #[cfg(feature = "serve")]
     TunnelStarted {
         /// WireGuard interface IP
         wg_ip: String,
@@ -205,12 +208,14 @@ pub enum AppEvent {
     },
 
     /// Tunnel failed to start.
+    #[cfg(feature = "serve")]
     TunnelFailed {
         /// Error message
         error: String,
     },
 
     /// Serve session started successfully.
+    #[cfg(feature = "serve")]
     ServeSessionStarted {
         /// The serve session
         session: codex_serve::ServeSession,

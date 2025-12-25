@@ -64,6 +64,7 @@ pub mod onboarding;
 mod oss_selection;
 mod pager_overlay;
 pub mod public_widgets;
+#[cfg(feature = "serve")]
 mod qr_render;
 mod render;
 mod resume_picker;

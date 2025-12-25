@@ -26,6 +26,7 @@ pub enum SlashCommand {
     Mention,
     Status,
     Mcp,
+    #[cfg(feature = "serve")]
     Serve,
     Logout,
     Quit,
@@ -57,6 +58,7 @@ impl SlashCommand {
             SlashCommand::Approvals => "choose what Codex can do without approval",
             SlashCommand::Experimental => "toggle beta features",
             SlashCommand::Mcp => "list configured MCP tools",
+            #[cfg(feature = "serve")]
             SlashCommand::Serve => "start web server for remote access",
             SlashCommand::Logout => "log out of Codex",
             SlashCommand::Rollout => "print the rollout file path",
@@ -82,8 +84,9 @@ impl SlashCommand {
             | SlashCommand::Approvals
             | SlashCommand::Experimental
             | SlashCommand::Review
-            | SlashCommand::Logout
-            | SlashCommand::Serve => false,
+            | SlashCommand::Logout => false,
+            #[cfg(feature = "serve")]
+            SlashCommand::Serve => false,
             SlashCommand::Diff
             | SlashCommand::Mention
             | SlashCommand::Skills
