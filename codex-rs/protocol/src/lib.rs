@@ -1,5 +1,4 @@
 pub mod account;
-pub mod client_message;
 mod conversation_id;
 pub use conversation_id::ConversationId;
 pub mod approvals;

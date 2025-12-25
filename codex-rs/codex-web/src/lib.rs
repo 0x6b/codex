@@ -44,6 +44,7 @@ pub fn init_file_logging() {
 }
 
 mod api;
+pub mod client_message;
 pub mod event_mapper;
 pub mod events;
 mod server;

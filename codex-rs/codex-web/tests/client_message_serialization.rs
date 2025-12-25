@@ -1,4 +1,4 @@
-use codex_protocol::client_message::ClientMessage;
+use codex_web::client_message::ClientMessage;
 
 #[test]
 fn test_approve_with_policy_serialization() {

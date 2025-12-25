@@ -8,8 +8,6 @@ use axum::extract::ws::Message;
 use axum::extract::ws::WebSocket;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::response::IntoResponse;
-use codex_protocol::client_message::ClientMessage;
-use codex_protocol::client_message::ClientMessageResponse;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::user_input::UserInput;
@@ -19,6 +17,8 @@ use tokio::sync::RwLock;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 
+use crate::client_message::ClientMessage;
+use crate::client_message::ClientMessageResponse;
 use crate::events::EventLog;
 use crate::events::ServerEvent;
 

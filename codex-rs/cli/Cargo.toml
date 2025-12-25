@@ -15,6 +15,10 @@ path = "src/lib.rs"
 [lints]
 workspace = true
 
+[features]
+default = []
+serve = ["codex-tui/serve"]
+
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
