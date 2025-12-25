@@ -441,6 +441,7 @@
         let interruptAvailable = false;
         let activeReasoningEl = null;
         let activeReasoningPrefixEl = null;
+        let reasoningFinalized = false;
         const execCalls = new Map();
         const mcpCalls = new Map();
         const terminalWaits = new Map();
@@ -1025,6 +1026,28 @@
             appendMsg(el);
         }
 
+        function finalizeReasoningSummary(text) {
+            if (reasoningFinalized) return;
+            const incoming = String(text || '');
+            if (incoming && reasoningBuffer) {
+                const trimmedIncoming = incoming.trim();
+                const trimmedBuffer = reasoningBuffer.trim();
+                if (trimmedIncoming && trimmedBuffer) {
+                    if (trimmedIncoming.includes(trimmedBuffer)) {
+                        reasoningBuffer = incoming;
+                    } else if (!trimmedBuffer.includes(trimmedIncoming)) {
+                        reasoningBuffer += incoming;
+                    }
+                } else {
+                    reasoningBuffer += incoming;
+                }
+            } else if (incoming) {
+                reasoningBuffer += incoming;
+            }
+            appendReasoningSummary();
+            reasoningFinalized = true;
+        }
+
         function appendPlanUpdate(update) {
             const el = createMsgContainer('plan');
             appendMsgLine(el, '•', escapeHtml('Updated Plan'));
@@ -1510,25 +1533,25 @@
                 case 'agent_reasoning_raw_content_delta': {
                     const delta = event.delta || '';
                     reasoningBuffer += delta;
+                    reasoningFinalized = false;
                     const header = extractFirstBold(reasoningBuffer);
                     setStatusHeader(header || 'thinking...');
                     return;
                 }
                 case 'agent_reasoning': {
-                    reasoningBuffer += event.text || '';
-                    appendReasoningSummary();
+                    finalizeReasoningSummary(event.text);
                     clearTransientActivity();
                     return;
                 }
                 case 'agent_reasoning_raw_content': {
-                    reasoningBuffer += event.text || '';
-                    appendReasoningSummary();
+                    finalizeReasoningSummary(event.text);
                     clearTransientActivity();
                     return;
                 }
                 case 'agent_reasoning_section_break': {
                     fullReasoningBuffer += `${reasoningBuffer}\\n\\n`;
                     reasoningBuffer = '';
+                    reasoningFinalized = false;
                     return;
                 }
                 case 'task_started': {
