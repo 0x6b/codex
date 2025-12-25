@@ -136,10 +136,18 @@
 
         /* Reasoning: subtle illuminated band */
         .msg-prefix.reasoning {
-            color: var(--cyan);
+            color: var(--dim);
         }
 
         .msg-content.reasoning {
+            color: var(--fg);
+        }
+
+        .msg-prefix.reasoning.reasoning-active {
+            color: var(--cyan);
+        }
+
+        .msg-content.reasoning.reasoning-active {
             color: var(--fg);
             padding: 2px 6px;
             border-left: 2px solid var(--cyan);
@@ -165,7 +173,7 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .msg-content.reasoning {
+            .msg-content.reasoning.reasoning-active {
                 animation: none;
             }
         }
@@ -426,6 +434,8 @@
         let taskStartedAt = null;
         let activityTimer = null;
         let interruptAvailable = false;
+        let activeReasoningEl = null;
+        let activeReasoningPrefixEl = null;
         const execCalls = new Map();
         const mcpCalls = new Map();
         const terminalWaits = new Map();
@@ -989,6 +999,20 @@
             if (prefixEl) {
                 prefixEl.classList.add('reasoning');
             }
+            if (activeReasoningEl) {
+                activeReasoningEl.classList.remove('reasoning-active');
+            }
+            if (activeReasoningPrefixEl) {
+                activeReasoningPrefixEl.classList.remove('reasoning-active');
+            }
+            contentEl.classList.add('reasoning-active');
+            if (prefixEl) {
+                prefixEl.classList.add('reasoning-active');
+                activeReasoningPrefixEl = prefixEl;
+            } else {
+                activeReasoningPrefixEl = null;
+            }
+            activeReasoningEl = contentEl;
             appendMsg(el);
         }
 
