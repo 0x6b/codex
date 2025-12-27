@@ -126,30 +126,24 @@ Tunnel mode uses WireGuard for transport security:
 - **Point-to-point**: Creates a direct, isolated connection between your device and Codex
 - **Minimal attack surface**: WireGuard is a small, audited codebase (~4,000 lines)
 
-### Data Redaction
+### Data Exposure
 
-Sensitive data is redacted before being sent to web clients:
+Serve mode currently forwards the same event payloads the TUI sees. There is no
+redaction in the web layer yet, which means web clients may receive:
 
-- **File contents**: Only file paths are transmitted, not file contents
-- **Long command outputs**: Command output is truncated to prevent excessive data transfer
-- **Secrets**: Environment variables and credential data are not exposed
+- **File contents and diffs**: Patch previews and apply-patch payloads
+- **Command arguments and output**: Full exec payloads and output text
+- **Potentially sensitive strings**: Anything present in event payloads
 
-The `RedactedParams` type ensures that tool call parameters sent to the web interface contain only safe-to-display information:
-
-```rust
-pub struct RedactedParams {
-    pub summary: String,           // Human-readable summary
-    pub command_preview: Option<Vec<String>>,  // First few command tokens only
-    pub file_path: Option<String>,  // File path (no contents)
-}
-```
+Use serve mode only on trusted devices and networks. Redaction is a possible
+future enhancement.
 
 ### Approval Flow
 
 Tool calls requiring approval follow this flow:
 
 1. Agent proposes a tool call (e.g., running a bash command)
-2. `ToolCallProposed` event is broadcast to all connected web clients with redacted parameters
+2. Approval request events are broadcast to all connected web clients
 3. User reviews the request in the web UI or TUI
 4. User approves or rejects via web interface or TUI
 5. `ToolCallApproved` or `ToolCallRejected` event is broadcast

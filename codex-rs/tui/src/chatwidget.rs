@@ -3319,6 +3319,11 @@ impl ChatWidget {
         self.request_redraw();
     }
 
+    pub(crate) fn add_warning_message(&mut self, message: String) {
+        self.add_to_history(history_cell::new_warning_event(message));
+        self.request_redraw();
+    }
+
     pub(crate) fn add_plain_history_lines(&mut self, lines: Vec<Line<'static>>) {
         self.add_boxed_history(Box::new(PlainHistoryCell::new(lines)));
         self.request_redraw();
@@ -3455,6 +3460,11 @@ impl ChatWidget {
             return;
         }
 
+        self.add_warning_message(
+            "Serve mode forwards full event payloads to web clients. Use only on trusted devices."
+                .to_string(),
+        );
+
         // Get session info
         let session_id = self
             .conversation_id
@@ -3495,6 +3505,11 @@ impl ChatWidget {
             self.add_info_message("Web server is already running.".to_string(), None);
             return;
         }
+
+        self.add_warning_message(
+            "Serve mode forwards full event payloads to web clients. Use only on trusted devices."
+                .to_string(),
+        );
 
         // Get session info
         let session_id = self

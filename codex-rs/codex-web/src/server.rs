@@ -1,7 +1,8 @@
 //! Web server implementation
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
@@ -209,9 +210,7 @@ impl WebServer {
         // Determine if we should serve from filesystem (localhost mode for dev iteration)
         let use_filesystem = self.config.allow_localhost;
         if use_filesystem {
-            log::info!(
-                "Local mode: serving static files from filesystem at {STATIC_DIR_PATH}"
-            );
+            log::info!("Local mode: serving static files from filesystem at {STATIC_DIR_PATH}");
         }
 
         let static_state = StaticFileState {

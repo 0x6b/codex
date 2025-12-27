@@ -110,14 +110,19 @@
             min-width: 0;
         }
 
-        /* User message: > prefix */
+        /* User message: cyan with background band like TUI */
+        .msg.user {
+            background: rgba(61, 201, 176, 0.08);
+            margin: 0 -12px;
+            padding: 4px 12px;
+        }
+
         .msg.user .msg-prefix {
-            color: var(--dim);
-            font-weight: bold;
+            color: var(--cyan);
         }
 
         .msg.user .msg-content {
-            color: var(--fg);
+            color: var(--cyan);
         }
 
         /* Agent response: bullet prefix */
@@ -278,14 +283,14 @@
         }
 
         /* Markdown styling */
-        .msg.response .msg-content p { margin: 0 0 0.5em 0; }
-        .msg.response .msg-content p:last-child { margin-bottom: 0; }
+        .msg.response .msg-content p { margin: 0; }
+        .msg.response .msg-content p + p { margin-top: 0.5em; }
 
         .msg.response .msg-content code {
             background: var(--surface);
             padding: 1px 4px;
             border-radius: 2px;
-            color: var(--yellow);
+            color: var(--cyan);
         }
 
         .msg.response .msg-content pre {
