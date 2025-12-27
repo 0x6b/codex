@@ -309,11 +309,12 @@
 
         .msg.response .msg-content ul,
         .msg.response .msg-content ol {
-            margin: 4px 0;
+            margin: 0;
             padding-left: 1.5em;
         }
-        .msg.response .msg-content li { margin: 0; }
-        .msg.response .msg-content li p { margin: 0; }
+        .msg.response .msg-content li { margin: 0; padding: 0; }
+        .msg.response .msg-content li p { margin: 0 !important; }
+        .msg.response .msg-content li br { display: none; }
 
         .msg.response .msg-content a { color: var(--cyan); text-decoration: underline; }
         .msg.response .msg-content blockquote {
