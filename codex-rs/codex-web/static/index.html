@@ -1274,7 +1274,7 @@
 
         function appendOutputBlock(container, output) {
             const formatted = formatOutput(output, 'bash');
-            const lineCount = output.split('\\n').length;
+            const lineCount = output.split('\n').length;
             const isLong = lineCount > 8 || output.length > 500;
             const outputEl = document.createElement('div');
             outputEl.className = `tool-output${isLong ? ' collapsed' : ''}`;
