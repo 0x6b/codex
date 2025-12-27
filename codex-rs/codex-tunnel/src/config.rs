@@ -4,6 +4,12 @@
 
 use crate::wireguard::WireGuardConfig;
 
+pub const WG_ADDRESS: &str = "10.100.0.1/24";
+pub const WG_IP: &str = "10.100.0.1";
+pub const CLIENT_ADDRESS: &str = "10.100.0.2/24";
+pub const CLIENT_IP: &str = "10.100.0.2";
+pub const ALLOWED_IPS: &str = "10.100.0.1/32";
+
 /// Generate WireGuard client config string for phone
 ///
 /// Includes PersistentKeepalive for NAT traversal.
@@ -24,12 +30,12 @@ pub fn generate_client_config(
     format!(
         "[Interface]\n\
          PrivateKey = {client_privkey}\n\
-         Address = 10.100.0.2/24\n\
+         Address = {CLIENT_ADDRESS}\n\
          \n\
          [Peer]\n\
          PublicKey = {server_pubkey_base64}\n\
          Endpoint = {server_endpoint}:{listen_port}\n\
-         AllowedIPs = 10.100.0.1/32\n\
+         AllowedIPs = {ALLOWED_IPS}\n\
          PersistentKeepalive = 25\n",
     )
 }

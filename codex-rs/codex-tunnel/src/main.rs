@@ -34,6 +34,9 @@ mod macos_tun;
 mod network;
 mod wireguard;
 
+use config::CLIENT_IP;
+use config::WG_ADDRESS;
+use config::WG_IP;
 use config::generate_client_config;
 use interface::configure_interface_by_name;
 use network::resolve_endpoint;
@@ -60,10 +63,6 @@ enum Command {
         /// WireGuard listen port (0 = ephemeral)
         #[arg(long, default_value = "0")]
         port: u16,
-
-        /// WireGuard interface IP address
-        #[arg(long, default_value = "10.100.0.1/24")]
-        address: String,
 
         /// Reachable endpoint for clients (auto-detected if not specified)
         #[arg(long)]
@@ -128,11 +127,10 @@ async fn main() {
         Command::Up {
             json,
             port,
-            address,
             endpoint,
             parent_fd,
         } => {
-            if let Err(e) = run_tunnel(json, port, &address, endpoint.as_deref(), parent_fd).await {
+            if let Err(e) = run_tunnel(json, port, endpoint.as_deref(), parent_fd).await {
                 eprintln!("codex-tunnel: error: {e}");
                 std::process::exit(1);
             }
@@ -147,7 +145,6 @@ async fn main() {
 async fn run_tunnel(
     json: bool,
     port: u16,
-    address: &str,
     endpoint: Option<&str>,
     parent_fd: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -159,21 +156,16 @@ async fn run_tunnel(
         }
     }
 
+    let address = WG_ADDRESS;
     log::info!("Starting tunnel: port={port}, address={address}");
 
     // Resolve endpoint (auto-detect LAN IP if not specified)
     let server_endpoint = resolve_endpoint(endpoint)?;
     log::info!("Endpoint: {server_endpoint}");
 
-    // Parse address to extract IP (without CIDR) and client IP
-    let wg_ip = address
-        .split('/')
-        .next()
-        .ok_or("invalid address format")?
-        .to_string();
-
-    // Client IP is .2 in the same subnet (hardcoded for now)
-    let client_ip = "10.100.0.2";
+    // Use fixed WireGuard IPs for the tunnel.
+    let wg_ip = WG_IP.to_string();
+    let client_ip = CLIENT_IP;
 
     // 1. Generate WireGuard keypairs
     let wg_config = WireGuardConfig::generate(port);
