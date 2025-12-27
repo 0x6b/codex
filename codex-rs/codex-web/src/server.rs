@@ -328,10 +328,12 @@ async fn serve_static(
 /// Serve a file from embedded or filesystem depending on mode
 fn serve_file(path: &str, state: &StaticFileState) -> Response<Body> {
     if state.use_filesystem {
-        serve_file_from_filesystem(path, &state.static_dir_path)
-    } else {
-        serve_file_from_embedded(path)
+        let response = serve_file_from_filesystem(path, &state.static_dir_path);
+        if response.status() != StatusCode::NOT_FOUND {
+            return response;
+        }
     }
+    serve_file_from_embedded(path)
 }
 
 /// Serve a file from the filesystem (local development mode)
