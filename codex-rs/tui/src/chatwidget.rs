@@ -377,6 +377,7 @@ pub(crate) struct ChatWidget {
     current_rollout_path: Option<PathBuf>,
     external_editor_state: ExternalEditorState,
     // Last locally submitted message (for deduplication when syncing)
+    #[cfg(feature = "serve")]
     last_local_submission: Option<String>,
     // Serve session for /serve command (None if not serving)
     #[cfg(feature = "serve")]
@@ -1507,6 +1508,7 @@ impl ChatWidget {
             feedback,
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
+            #[cfg(feature = "serve")]
             last_local_submission: None,
             #[cfg(feature = "serve")]
             serve_session: None,
@@ -1601,6 +1603,7 @@ impl ChatWidget {
             feedback,
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
+            #[cfg(feature = "serve")]
             last_local_submission: None,
             #[cfg(feature = "serve")]
             serve_session: None,
@@ -2020,7 +2023,10 @@ impl ChatWidget {
         // Only show the text portion in conversation history.
         if !text.is_empty() {
             // Track for deduplication when syncing with other UIs
-            self.last_local_submission = Some(text.clone());
+            #[cfg(feature = "serve")]
+            {
+                self.last_local_submission = Some(text.clone());
+            }
             self.add_to_history(history_cell::new_user_prompt(text));
         }
         self.needs_final_message_separator = false;
@@ -2165,20 +2171,27 @@ impl ChatWidget {
                 ..
             }) => self.on_stream_error(message, additional_details),
             EventMsg::UserMessage(ev) => {
-                // Handle user messages from other sources (e.g., web UI) or during replay
-                let message = ev.message.trim();
-                let is_duplicate = self
-                    .last_local_submission
-                    .as_ref()
-                    .is_some_and(|last| last.trim() == message);
+                #[cfg(feature = "serve")]
+                {
+                    // Handle user messages from other sources (e.g., web UI) or during replay
+                    let message = ev.message.trim();
+                    let is_duplicate = self
+                        .last_local_submission
+                        .as_ref()
+                        .is_some_and(|last| last.trim() == message);
 
-                if from_replay || !is_duplicate {
-                    self.on_user_message_event(ev);
+                    if from_replay || !is_duplicate {
+                        self.on_user_message_event(ev);
+                    }
+
+                    // Clear dedup tracking after processing
+                    if !from_replay {
+                        self.last_local_submission = None;
+                    }
                 }
-
-                // Clear dedup tracking after processing
-                if !from_replay {
-                    self.last_local_submission = None;
+                #[cfg(not(feature = "serve"))]
+                if from_replay {
+                    self.on_user_message_event(ev);
                 }
             }
             EventMsg::EnteredReviewMode(review_request) => {
@@ -3325,6 +3338,7 @@ impl ChatWidget {
         self.request_redraw();
     }
 
+    #[cfg(feature = "serve")]
     pub(crate) fn add_warning_message(&mut self, message: String) {
         self.add_to_history(history_cell::new_warning_event(message));
         self.request_redraw();
