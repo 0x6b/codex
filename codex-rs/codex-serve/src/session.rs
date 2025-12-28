@@ -1,10 +1,10 @@
 //! Serve session orchestration and lifecycle management
 
 use codex_protocol::protocol::EventMsg;
+use codex_web::WebEventEnvelope;
 use codex_web::WebServer;
 use codex_web::WebServerConfig;
 use codex_web::WebSocketState;
-use codex_web::wrap_event_msg;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -102,12 +102,11 @@ impl ServeSession {
     ///
     /// This will:
     /// - Wrap the EventMsg in an envelope with metadata
-    /// - Assign a sequence number
+    /// - Assign a sequence number (atomically)
     /// - Broadcast to all connected WebSocket clients
     pub fn broadcast_event(&self, msg: &EventMsg, session_id: &str) {
-        let mut seq = self.event_seq.load(Ordering::Relaxed);
-        let envelope = wrap_event_msg(msg, session_id, &mut seq);
-        self.event_seq.store(seq, Ordering::Relaxed);
+        let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let envelope = WebEventEnvelope::new(seq, session_id.to_string(), msg.clone());
         self.ws_state.broadcast(envelope);
     }
 

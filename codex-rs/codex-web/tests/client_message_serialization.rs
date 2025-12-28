@@ -8,7 +8,7 @@ fn test_approve_with_policy_serialization() {
     };
 
     let json = serde_json::to_string(&msg).unwrap();
-    eprintln!("ApproveWithPolicy JSON: {}", json);
+    eprintln!("ApproveWithPolicy JSON: {json}");
     assert!(json.contains("\"type\":\"approve_with_policy\""));
     assert!(json.contains("\"tool_call_id\":\"call123\""));
     assert!(json.contains("\"proposed_amendment\":\"npm install\""));
@@ -22,7 +22,7 @@ fn test_abort_serialization() {
     };
 
     let json = serde_json::to_string(&msg).unwrap();
-    eprintln!("Abort (with reason) JSON: {}", json);
+    eprintln!("Abort (with reason) JSON: {json}");
     assert!(json.contains("\"type\":\"abort\""));
     assert!(json.contains("\"tool_call_id\":\"call456\""));
     assert!(json.contains("\"reason\":\"Not safe\""));
@@ -36,7 +36,7 @@ fn test_abort_without_reason() {
     };
 
     let json = serde_json::to_string(&msg).unwrap();
-    eprintln!("Abort (no reason) JSON: {}", json);
+    eprintln!("Abort (no reason) JSON: {json}");
     assert!(json.contains("\"type\":\"abort\""));
     assert!(json.contains("\"tool_call_id\":\"call789\""));
 }

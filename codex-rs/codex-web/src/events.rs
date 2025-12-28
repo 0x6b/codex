@@ -2,9 +2,11 @@
 //!
 //! Wraps internal EventMsg with envelope metadata for web clients.
 
+use std::collections::VecDeque;
+
 use codex_protocol::protocol::EventMsg;
 use serde::Serialize;
-use std::sync::RwLock;
+use tokio::sync::RwLock;
 
 /// Event envelope wrapping EventMsg with metadata
 #[derive(Debug, Clone, Serialize)]
@@ -43,38 +45,43 @@ impl WebEventEnvelope {
 /// Type alias for WebSocket broadcasting
 pub type ServerEvent = WebEventEnvelope;
 
-/// Simple ring buffer for event storage
-pub struct EventLog {
-    events: RwLock<Vec<ServerEvent>>,
+use std::sync::Arc;
+
+/// Inner data for EventLog
+struct EventLogInner {
+    events: RwLock<VecDeque<ServerEvent>>,
     capacity: usize,
+}
+
+/// Ring buffer for event storage using async-friendly locking.
+/// Cloneable via internal Arc.
+#[derive(Clone)]
+pub struct EventLog {
+    inner: Arc<EventLogInner>,
 }
 
 impl EventLog {
     pub fn new(capacity: usize) -> Self {
         Self {
-            events: RwLock::new(Vec::with_capacity(capacity)),
-            capacity,
+            inner: Arc::new(EventLogInner {
+                events: RwLock::new(VecDeque::with_capacity(capacity)),
+                capacity,
+            }),
         }
     }
 
     /// Add an event to the log
-    pub fn push(&self, event: ServerEvent) {
-        let mut events = self.events.write().unwrap_or_else(|err| {
-            log::warn!("Event log lock poisoned: {err:?}");
-            err.into_inner()
-        });
-        if events.len() >= self.capacity {
-            events.remove(0);
+    pub async fn push(&self, event: ServerEvent) {
+        let mut events = self.inner.events.write().await;
+        if events.len() >= self.inner.capacity {
+            events.pop_front();
         }
-        events.push(event);
+        events.push_back(event);
     }
 
     /// Get all events since a given sequence number
-    pub fn get_since(&self, since_seq: u64) -> Vec<ServerEvent> {
-        let events = self.events.read().unwrap_or_else(|err| {
-            log::warn!("Event log lock poisoned: {err:?}");
-            err.into_inner()
-        });
+    pub async fn get_since(&self, since_seq: u64) -> Vec<ServerEvent> {
+        let events = self.inner.events.read().await;
         events
             .iter()
             .filter(|e| e.seq > since_seq)
@@ -101,7 +108,7 @@ mod tests {
         };
 
         let json = serde_json::to_string(&envelope).unwrap();
-        println!("Serialized: {}", json);
+        println!("Serialized: {json}");
 
         // Verify the structure - type should be at top level due to flatten
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();

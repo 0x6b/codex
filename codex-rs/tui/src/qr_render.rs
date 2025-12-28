@@ -102,5 +102,5 @@ pub fn qr_height(data: &str) -> Result<usize, QrError> {
     let code = QrCode::new(data.as_bytes()).map_err(|e| QrError::EncodeFailed(e.to_string()))?;
     let width = code.width();
     // Top quiet zone (1) + QR rows (width/2 rounded up) + bottom quiet zone (1)
-    Ok(1 + (width + 1) / 2 + 1)
+    Ok(1 + width.div_ceil(2) + 1)
 }

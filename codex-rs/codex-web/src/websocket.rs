@@ -83,9 +83,15 @@ impl WebSocketState {
     /// Broadcast an event to all connected clients
     pub fn broadcast(&self, event: ServerEvent) {
         self.register_pending_approval(&event);
-        self.event_log.push(event.clone());
+        // Send to broadcast channel immediately (sync)
         // Ignore send errors (no receivers)
-        let _ = self.event_tx.send(event);
+        let _ = self.event_tx.send(event.clone());
+
+        // Push to event log asynchronously (for transcript replay)
+        let event_log = self.event_log.clone();
+        tokio::spawn(async move {
+            event_log.push(event).await;
+        });
     }
 
     /// Get the event log for transcript queries

@@ -341,8 +341,8 @@ pub async fn get_transcript(
 
     // Get events from the event log
     let events = match &state.ws_state {
-        Some(ws_state) => ws_state.event_log().get_since(since_seq),
-        None => state.event_log.get_since(since_seq),
+        Some(ws_state) => ws_state.event_log().get_since(since_seq).await,
+        None => state.event_log.get_since(since_seq).await,
     };
 
     Json(events)
@@ -389,19 +389,19 @@ mod tests {
     #[test]
     fn test_approval_decision_serialization() {
         let approve = serde_json::to_string(&ApprovalDecision::Approve).unwrap();
-        eprintln!("Approve: {}", approve);
+        eprintln!("Approve: {approve}");
         assert_eq!(approve, "\"approve\"");
 
         let approve_always = serde_json::to_string(&ApprovalDecision::ApproveAlways).unwrap();
-        eprintln!("ApproveAlways: {}", approve_always);
+        eprintln!("ApproveAlways: {approve_always}");
         assert_eq!(approve_always, "\"approve_always\"");
 
         let reject = serde_json::to_string(&ApprovalDecision::Reject).unwrap();
-        eprintln!("Reject: {}", reject);
+        eprintln!("Reject: {reject}");
         assert_eq!(reject, "\"reject\"");
 
         let abort = serde_json::to_string(&ApprovalDecision::Abort).unwrap();
-        eprintln!("Abort: {}", abort);
+        eprintln!("Abort: {abort}");
         assert_eq!(abort, "\"abort\"");
     }
 

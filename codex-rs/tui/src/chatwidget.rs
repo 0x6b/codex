@@ -3415,9 +3415,7 @@ impl ChatWidget {
             None,
         );
 
-        // Start the web server (popup shown in on_serve_session_started after binding)
-        // Bind to 0.0.0.0 - the TUN interface IP isn't bindable from non-root process
-        // WireGuard provides security, so 0.0.0.0 is safe
+        // Start the web server bound to the WireGuard IP
         self.start_web_server_tunnel(wg_ip);
     }
 
@@ -3453,8 +3451,8 @@ impl ChatWidget {
     }
 
     #[cfg(feature = "serve")]
-    /// Start the web server in tunnel mode (binds to 0.0.0.0, WireGuard provides security)
-    fn start_web_server_tunnel(&mut self, _wg_ip: String) {
+    /// Start the web server in tunnel mode (binds to WireGuard interface IP)
+    fn start_web_server_tunnel(&mut self, wg_ip: String) {
         if self.serve_session.is_some() {
             self.add_info_message("Web server is already running.".to_string(), None);
             return;
@@ -3473,10 +3471,17 @@ impl ChatWidget {
             .unwrap_or_else(|| "unknown".to_string());
         let workspace = self.config.cwd.display().to_string();
 
-        // Bind to 0.0.0.0:0 (ephemeral port) - WireGuard tunnel provides security
-        let addr: std::net::SocketAddr = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
+        // Parse the WireGuard IP and bind to it (ephemeral port)
+        let wg_ip_addr: std::net::IpAddr = match wg_ip.parse() {
+            Ok(ip) => ip,
+            Err(e) => {
+                self.add_error_message(format!("Invalid WireGuard IP '{wg_ip}': {e}"));
+                return;
+            }
+        };
+        let addr = std::net::SocketAddr::new(wg_ip_addr, 0);
 
-        // Create tunnel serve configuration (allows 0.0.0.0 binding)
+        // Create tunnel serve configuration
         let config = ServeConfig::new_tunnel(addr, session_id, workspace, self.codex_op_tx.clone());
 
         // Start the serve session asynchronously

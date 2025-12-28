@@ -21,7 +21,10 @@
 //! - Creates a single-peer WireGuard tunnel
 //! - Generates ephemeral keypairs (not persisted)
 //! - Restricts peer to single IP (10.100.0.2/32)
-//! - Drops privileges after tunnel setup (Linux)
+//! - Runs with root privileges for the lifetime of the tunnel
+//!
+//! Note: The process remains privileged to manage the TUN device. The web
+//! server runs in a separate unprivileged process (the parent Codex TUI).
 
 use clap::Parser;
 use clap::Subcommand;
