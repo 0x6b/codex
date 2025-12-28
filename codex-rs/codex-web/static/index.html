@@ -33,6 +33,7 @@
             background: var(--bg);
             color: var(--fg);
             height: 100vh;
+            height: 100dvh;
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -41,36 +42,48 @@
         }
 
         #status-bar {
-            padding: 4px 12px;
+            padding: 4px 12px calc(4px + env(safe-area-inset-bottom));
             background: var(--surface);
-            border-bottom: 1px solid var(--border);
+            border-top: 1px solid var(--border);
             font-size: 12px;
             color: var(--dim);
             display: flex;
-            justify-content: space-between;
+            justify-content: flex-end;
         }
 
         #status.connected { color: var(--green); }
-        #activity.working { color: var(--yellow); }
-        #activity {
-            display: flex;
+
+        /* Activity bar above input */
+        #activity-bar {
+            padding: 6px 12px;
+            background: var(--surface);
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+            color: var(--yellow);
+            display: none;
             align-items: center;
-            gap: 4px;
-            min-height: 1em;
+            gap: 8px;
+        }
+        #activity-bar.visible {
+            display: flex;
+        }
+        #activity-bar .activity-label {
+            flex: 1;
         }
         #interrupt-btn {
             background: transparent;
-            border: 1px solid var(--border);
+            border: 1px solid var(--red);
             border-radius: 3px;
             color: var(--red);
             cursor: pointer;
             font-size: 11px;
-            padding: 1px 6px;
+            padding: 2px 8px;
         }
         #interrupt-btn:hover:not([disabled]) {
-            background: var(--surface);
+            background: rgba(241, 76, 76, 0.15);
         }
         #interrupt-btn[disabled] {
+            border-color: var(--dim);
             color: var(--dim);
             cursor: not-allowed;
         }
@@ -328,10 +341,10 @@
 
         /* Input area */
         #input-area {
-            padding: 8px 12px 24px;
+            padding: 8px 12px;
             border-top: 1px solid var(--border);
             display: flex;
-            align-items: center;
+            align-items: flex-start;
             background: var(--surface);
         }
 
@@ -340,21 +353,48 @@
             margin-right: 4px;
             font-weight: bold;
             width: 2ch;
+            padding-top: 6px;
         }
 
-        #input-area input {
+        #input-area textarea {
             flex: 1;
+            min-height: 2.2em;
+            max-height: 40vh;
             padding: 6px 0;
             border: none;
             background: transparent;
             color: var(--fg);
             font-size: inherit;
             font-family: inherit;
+            line-height: 1.4;
             outline: none;
+            resize: none;
+            overflow-y: auto;
         }
 
-        #input-area input::placeholder { color: var(--dim); }
-        #input-area button { display: none; }
+        #input-area textarea::placeholder { color: var(--dim); }
+        #input-area button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 4px 10px;
+            margin-left: 8px;
+            border: 1px solid var(--cyan);
+            border-radius: 3px;
+            background: transparent;
+            color: var(--cyan);
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 12px;
+        }
+        #input-area button:hover:not([disabled]) {
+            background: rgba(61, 201, 176, 0.15);
+        }
+        #input-area button:disabled {
+            border-color: var(--dim);
+            color: var(--dim);
+            cursor: not-allowed;
+        }
 
         /* Approval buttons */
         .approval-buttons {
@@ -400,21 +440,21 @@
     </style>
 </head>
 <body>
-    <div id="status-bar">
-        <span id="status">connecting...</span>
-        <span id="activity">
-            <span id="activity-text"></span>
-            <button id="interrupt-btn" type="button" hidden>interrupt</button>
-            <span id="activity-suffix"></span>
-        </span>
-    </div>
-
     <div id="events"></div>
+
+    <div id="activity-bar">
+        <span class="activity-label" id="activity-label"></span>
+        <button id="interrupt-btn" type="button" hidden>interrupt</button>
+    </div>
 
     <div id="input-area">
         <span class="prompt">&gt;</span>
-        <input type="text" id="input" placeholder="Send a message..." autocomplete="off">
-        <button id="send">Send</button>
+        <textarea id="input" rows="1" placeholder="Send a message..." autocomplete="off"></textarea>
+        <button id="send" type="button">Send</button>
+    </div>
+
+    <div id="status-bar">
+        <span id="status">connecting...</span>
     </div>
 
     <script>
@@ -422,9 +462,8 @@
         const inputEl = document.getElementById('input');
         const sendBtn = document.getElementById('send');
         const statusEl = document.getElementById('status');
-        const activityEl = document.getElementById('activity');
-        const activityTextEl = document.getElementById('activity-text');
-        const activitySuffixEl = document.getElementById('activity-suffix');
+        const activityBarEl = document.getElementById('activity-bar');
+        const activityLabelEl = document.getElementById('activity-label');
         const interruptBtn = document.getElementById('interrupt-btn');
 
         let ws = null;
@@ -473,29 +512,19 @@
         function renderActivity() {
             const label = transientActivity || statusHeader;
             if (!label) {
-                activityTextEl.textContent = '';
-                activitySuffixEl.textContent = '';
-                activityEl.className = '';
+                activityBarEl.classList.remove('visible');
                 interruptBtn.hidden = true;
                 interruptBtn.disabled = true;
                 return;
             }
-            activityEl.className = 'working';
+            activityBarEl.classList.add('visible');
             if (taskRunning && taskStartedAt !== null) {
                 const elapsedSeconds = Math.floor((Date.now() - taskStartedAt) / 1000);
                 const prettyElapsed = formatElapsedCompact(elapsedSeconds);
-                if (interruptAvailable) {
-                    activityTextEl.textContent = `• ${label} (${prettyElapsed} • `;
-                    activitySuffixEl.textContent = ')';
-                    interruptBtn.hidden = false;
-                } else {
-                    activityTextEl.textContent = `• ${label} (${prettyElapsed})`;
-                    activitySuffixEl.textContent = '';
-                    interruptBtn.hidden = true;
-                }
+                activityLabelEl.textContent = `${label} • ${prettyElapsed}`;
+                interruptBtn.hidden = !interruptAvailable;
             } else {
-                activityTextEl.textContent = label;
-                activitySuffixEl.textContent = '';
+                activityLabelEl.textContent = label;
                 interruptBtn.hidden = true;
             }
             interruptBtn.disabled = !interruptAvailable;
@@ -1855,6 +1884,11 @@
             setInterruptAvailable(false);
         }
 
+        function resizeInput() {
+            inputEl.style.height = 'auto';
+            inputEl.style.height = `${inputEl.scrollHeight}px`;
+        }
+
         function sendInput() {
             const content = inputEl.value.trim();
             if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -1865,6 +1899,7 @@
 
             ws.send(JSON.stringify({ type: 'input', content }));
             inputEl.value = '';
+            resizeInput();
         }
 
         function approve(callId) {
@@ -1951,9 +1986,15 @@
 
         interruptBtn.addEventListener('click', sendInterrupt);
         sendBtn.addEventListener('click', sendInput);
-        inputEl.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') sendInput();
+        inputEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                sendInput();
+            }
         });
+        inputEl.addEventListener('input', resizeInput);
+        window.addEventListener('resize', resizeInput);
+        resizeInput();
 
         connect();
     </script>
