@@ -92,6 +92,36 @@ impl ApprovalOverlay {
         self.queue.push(req);
     }
 
+    /// Dismiss an approval request by its call_id.
+    /// Returns true if the approval was found and dismissed (current or queued).
+    pub fn dismiss_by_call_id(&mut self, call_id: &str) -> bool {
+        // Check if current request matches
+        if let Some(ref current) = self.current_request {
+            let current_id = match current {
+                ApprovalRequest::Exec { id, .. } => Some(id.as_str()),
+                ApprovalRequest::ApplyPatch { id, .. } => Some(id.as_str()),
+                ApprovalRequest::McpElicitation { .. } => None,
+            };
+            if current_id == Some(call_id) {
+                self.current_complete = true;
+                self.advance_queue();
+                return true;
+            }
+        }
+
+        // Check queue and remove matching request
+        let original_len = self.queue.len();
+        self.queue.retain(|req| {
+            let id = match req {
+                ApprovalRequest::Exec { id, .. } => Some(id.as_str()),
+                ApprovalRequest::ApplyPatch { id, .. } => Some(id.as_str()),
+                ApprovalRequest::McpElicitation { .. } => None,
+            };
+            id != Some(call_id)
+        });
+        self.queue.len() != original_len
+    }
+
     fn set_current(&mut self, request: ApprovalRequest) {
         self.current_request = Some(request.clone());
         let ApprovalRequestState { variant, header } = ApprovalRequestState::from(request);
@@ -313,6 +343,10 @@ impl BottomPaneView for ApprovalOverlay {
     ) -> Option<ApprovalRequest> {
         self.enqueue_request(request);
         None
+    }
+
+    fn try_dismiss_approval(&mut self, call_id: &str) -> bool {
+        self.dismiss_by_call_id(call_id)
     }
 }
 

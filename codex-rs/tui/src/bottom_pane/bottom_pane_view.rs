@@ -34,4 +34,10 @@ pub(crate) trait BottomPaneView: Renderable {
     ) -> Option<ApprovalRequest> {
         Some(request)
     }
+
+    /// Try to dismiss an approval by its call_id (e.g., when approved from web UI).
+    /// Returns true if the approval was found and dismissed.
+    fn try_dismiss_approval(&mut self, _call_id: &str) -> bool {
+        false
+    }
 }

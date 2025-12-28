@@ -889,6 +889,9 @@ impl ChatWidget {
 
     fn on_exec_command_begin(&mut self, ev: ExecCommandBeginEvent) {
         self.flush_answer_stream_with_separator();
+        // Dismiss any pending approval overlay for this call_id (e.g., approved from web UI)
+        self.bottom_pane.try_dismiss_approval(&ev.call_id);
+
         if is_unified_exec_source(ev.source) {
             self.track_unified_exec_session_begin(&ev);
             if !is_standard_tool_call(&ev.parsed_cmd) {
@@ -964,6 +967,9 @@ impl ChatWidget {
     }
 
     fn on_patch_apply_begin(&mut self, event: PatchApplyBeginEvent) {
+        // Dismiss any pending approval overlay for this call_id (e.g., approved from web UI)
+        self.bottom_pane.try_dismiss_approval(&event.call_id);
+
         self.add_to_history(history_cell::new_patch_event(
             event.changes,
             &self.config.cwd,

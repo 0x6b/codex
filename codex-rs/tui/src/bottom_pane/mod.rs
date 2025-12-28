@@ -476,6 +476,30 @@ impl BottomPane {
         self.push_view(Box::new(modal));
     }
 
+    /// Dismiss an approval by call_id (e.g., when approved from web UI).
+    /// Returns true if the approval was found and dismissed.
+    pub fn try_dismiss_approval(&mut self, call_id: &str) -> bool {
+        for view in self.view_stack.iter_mut().rev() {
+            if view.try_dismiss_approval(call_id) {
+                // Check if the view is now complete and should be removed
+                if view.is_complete() {
+                    // Pop completed views from the stack
+                    while let Some(v) = self.view_stack.last() {
+                        if v.is_complete() {
+                            self.view_stack.pop();
+                            self.on_active_view_complete();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                self.request_redraw();
+                return true;
+            }
+        }
+        false
+    }
+
     fn on_active_view_complete(&mut self) {
         self.resume_status_timer_after_modal();
     }
