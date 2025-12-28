@@ -69,6 +69,8 @@ mod qr_render;
 mod render;
 mod resume_picker;
 mod selection_list;
+#[cfg(feature = "serve")]
+mod serve_ext;
 mod session_log;
 mod shimmer;
 mod slash_command;

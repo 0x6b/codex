@@ -86,7 +86,7 @@ use tokio::task::JoinHandle;
 use tracing::debug;
 
 #[cfg(feature = "serve")]
-use codex_serve::ServeConfig;
+use crate::serve_ext::ServeState;
 #[cfg(feature = "serve")]
 use codex_serve::ServeSession;
 
@@ -376,18 +376,9 @@ pub(crate) struct ChatWidget {
     // Current session rollout path (if known)
     current_rollout_path: Option<PathBuf>,
     external_editor_state: ExternalEditorState,
-    // Last locally submitted message (for deduplication when syncing)
+    /// Serve mode state (web server, tunnel, deduplication)
     #[cfg(feature = "serve")]
-    last_local_submission: Option<String>,
-    // Serve session for /serve command (None if not serving)
-    #[cfg(feature = "serve")]
-    serve_session: Option<ServeSession>,
-    /// Pending tunnel info: (client_config, wg_ip) for showing popup after web server binds
-    #[cfg(feature = "serve")]
-    pending_tunnel_config: Option<(String, String)>,
-    /// Active tunnel info: (client_config, web_url) for re-displaying the connection dialog
-    #[cfg(feature = "serve")]
-    active_tunnel_info: Option<(String, String)>,
+    serve: ServeState,
 }
 
 struct UserMessage {
@@ -1509,13 +1500,7 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             #[cfg(feature = "serve")]
-            last_local_submission: None,
-            #[cfg(feature = "serve")]
-            serve_session: None,
-            #[cfg(feature = "serve")]
-            pending_tunnel_config: None,
-            #[cfg(feature = "serve")]
-            active_tunnel_info: None,
+            serve: ServeState::new(),
         };
 
         widget.prefetch_rate_limits();
@@ -1604,13 +1589,7 @@ impl ChatWidget {
             current_rollout_path: None,
             external_editor_state: ExternalEditorState::Closed,
             #[cfg(feature = "serve")]
-            last_local_submission: None,
-            #[cfg(feature = "serve")]
-            serve_session: None,
-            #[cfg(feature = "serve")]
-            pending_tunnel_config: None,
-            #[cfg(feature = "serve")]
-            active_tunnel_info: None,
+            serve: ServeState::new(),
         };
 
         widget.prefetch_rate_limits();
@@ -2024,9 +2003,7 @@ impl ChatWidget {
         if !text.is_empty() {
             // Track for deduplication when syncing with other UIs
             #[cfg(feature = "serve")]
-            {
-                self.last_local_submission = Some(text.clone());
-            }
+            self.serve.track_submission(&text);
             self.add_to_history(history_cell::new_user_prompt(text));
         }
         self.needs_final_message_separator = false;
@@ -2052,14 +2029,13 @@ impl ChatWidget {
 
         // Broadcast event to web clients if serve session is running
         #[cfg(feature = "serve")]
-        if let Some(ref session) = self.serve_session {
+        {
             let session_id = self
                 .conversation_id
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| "unknown".to_string());
-
-            session.broadcast_event(&msg, &session_id);
+            self.serve.broadcast_event(&msg, &session_id);
         }
 
         self.dispatch_event_msg(Some(id), msg, false);
@@ -2174,11 +2150,7 @@ impl ChatWidget {
                 #[cfg(feature = "serve")]
                 {
                     // Handle user messages from other sources (e.g., web UI) or during replay
-                    let message = ev.message.trim();
-                    let is_duplicate = self
-                        .last_local_submission
-                        .as_ref()
-                        .is_some_and(|last| last.trim() == message);
+                    let is_duplicate = self.serve.is_duplicate(&ev.message);
 
                     if from_replay || !is_duplicate {
                         self.on_user_message_event(ev);
@@ -2186,7 +2158,7 @@ impl ChatWidget {
 
                     // Clear dedup tracking after processing
                     if !from_replay {
-                        self.last_local_submission = None;
+                        self.serve.clear_submission_tracking();
                     }
                 }
                 #[cfg(not(feature = "serve"))]
@@ -3365,17 +3337,13 @@ impl ChatWidget {
     #[cfg(feature = "serve")]
     /// Show the serve mode picker (local vs tunnel)
     fn show_serve_mode_picker(&mut self) {
-        if self.serve_session.is_some() {
+        if self.serve.is_active() {
             // If tunnel is running, show the connection dialog again
-            if let Some((client_config, web_url)) = self.active_tunnel_info.clone() {
-                let view = TunnelConfigView::new(client_config, web_url);
+            if let Some((client_config, web_url)) = self.serve.active_tunnel() {
+                let view = TunnelConfigView::new(client_config.clone(), web_url.clone());
                 self.bottom_pane.show_view(Box::new(view));
-            } else if let Some(ref session) = self.serve_session {
-                // Local mode - just show info message with address
-                self.add_info_message(
-                    format!("Web server running: http://{}", session.bound_addr()),
-                    None,
-                );
+            } else if let Some(addr) = self.serve.bound_addr() {
+                self.add_info_message(format!("Web server running: http://{addr}"), None);
             }
             return;
         }
@@ -3413,8 +3381,30 @@ impl ChatWidget {
     #[cfg(feature = "serve")]
     /// Start the web server in local mode (localhost)
     pub(crate) fn start_web_server_local(&mut self) {
-        // Use port 0 for ephemeral binding
-        self.start_web_server_with_addr("127.0.0.1:0", true);
+        if self.serve.is_active() {
+            self.add_info_message("Web server is already running.".to_string(), None);
+            return;
+        }
+        self.add_warning_message(
+            "Serve mode forwards full event payloads to web clients. Use only on trusted devices."
+                .to_string(),
+        );
+        let session_id = self
+            .conversation_id
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| "unknown".to_string());
+        let workspace = self.config.cwd.display().to_string();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        self.serve.start_server(
+            self.app_event_tx.clone(),
+            self.codex_op_tx.clone(),
+            addr,
+            true,
+            session_id,
+            workspace,
+        );
+        self.add_info_message("Starting local web server...".to_string(), None);
     }
 
     #[cfg(feature = "serve")]
@@ -3426,72 +3416,44 @@ impl ChatWidget {
         _server_pubkey: String,
         client_config: String,
     ) {
-        // Store the client config for showing popup after web server binds
-        self.pending_tunnel_config = Some((client_config, wg_ip.clone()));
-
-        // Show status while web server starts
+        self.serve.set_pending_tunnel(client_config, wg_ip.clone());
         self.add_info_message(
             format!("Tunnel ready on {wg_ip}, starting web server..."),
             None,
         );
-
-        // Start the web server bound to the WireGuard IP
         self.start_web_server_tunnel(wg_ip);
     }
 
     #[cfg(feature = "serve")]
     /// Called when serve session has successfully started
     pub(crate) fn on_serve_session_started(&mut self, session: ServeSession) {
-        let bound_addr = session.bound_addr();
-        tracing::info!("Serve session stored, bound to {}", bound_addr);
-
-        // If we have a pending tunnel config, show the popup with QR code and URL
-        if let Some((client_config, wg_ip)) = self.pending_tunnel_config.take() {
-            // Use the WireGuard IP for the URL (not 0.0.0.0)
-            let web_url = format!("http://{}:{}", wg_ip, bound_addr.port());
-            // Store for re-displaying later
-            self.active_tunnel_info = Some((client_config.clone(), web_url.clone()));
-            let view = TunnelConfigView::new(client_config, web_url);
-            self.bottom_pane.show_view(Box::new(view));
+        let (msg, view) = self.serve.on_session_started(session);
+        if let Some(v) = view {
+            self.bottom_pane.show_view(Box::new(v));
         } else {
-            // Local mode - just show info message
-            self.add_info_message(format!("Web server ready: http://{bound_addr}"), None);
+            self.add_info_message(msg, None);
         }
-
-        self.serve_session = Some(session);
         self.frame_requester.schedule_frame();
     }
 
     #[cfg(feature = "serve")]
     /// Called when tunnel failed to start
     pub(crate) fn on_tunnel_failed(&mut self, error: String) {
-        // Clear any pending tunnel config
-        self.pending_tunnel_config = None;
+        self.serve.clear_pending_tunnel();
         self.add_error_message(format!("Failed to start tunnel: {error}"));
     }
 
     #[cfg(feature = "serve")]
     /// Start the web server in tunnel mode (binds to WireGuard interface IP)
     fn start_web_server_tunnel(&mut self, wg_ip: String) {
-        if self.serve_session.is_some() {
+        if self.serve.is_active() {
             self.add_info_message("Web server is already running.".to_string(), None);
             return;
         }
-
         self.add_warning_message(
             "Serve mode forwards full event payloads to web clients. Use only on trusted devices."
                 .to_string(),
         );
-
-        // Get session info
-        let session_id = self
-            .conversation_id
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| "unknown".to_string());
-        let workspace = self.config.cwd.display().to_string();
-
-        // Parse the WireGuard IP and bind to it (ephemeral port)
         let wg_ip_addr: std::net::IpAddr = match wg_ip.parse() {
             Ok(ip) => ip,
             Err(e) => {
@@ -3499,85 +3461,21 @@ impl ChatWidget {
                 return;
             }
         };
-        let addr = std::net::SocketAddr::new(wg_ip_addr, 0);
-
-        // Create tunnel serve configuration
-        let config = ServeConfig::new_tunnel(addr, session_id, workspace, self.codex_op_tx.clone());
-
-        // Start the serve session asynchronously
-        let app_event_tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
-            match ServeSession::start(config).await {
-                Ok(session) => {
-                    let bound_addr = session.bound_addr();
-                    tracing::info!("Serve session started at {}", bound_addr);
-                    app_event_tx.send(AppEvent::ServeSessionStarted { session });
-                }
-                Err(e) => {
-                    tracing::error!("Failed to start serve session: {e}");
-                    app_event_tx.send(AppEvent::TunnelFailed {
-                        error: format!("Failed to start web server: {e}"),
-                    });
-                }
-            }
-        });
-    }
-
-    #[cfg(feature = "serve")]
-    /// Start the web server with a specific address
-    fn start_web_server_with_addr(&mut self, addr: &str, is_local: bool) {
-        if self.serve_session.is_some() {
-            self.add_info_message("Web server is already running.".to_string(), None);
-            return;
-        }
-
-        self.add_warning_message(
-            "Serve mode forwards full event payloads to web clients. Use only on trusted devices."
-                .to_string(),
-        );
-
-        // Get session info
         let session_id = self
             .conversation_id
             .as_ref()
             .map(ToString::to_string)
             .unwrap_or_else(|| "unknown".to_string());
         let workspace = self.config.cwd.display().to_string();
-
-        let addr: std::net::SocketAddr = addr
-            .parse()
-            .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
-
-        // Create serve configuration
-        let config = if is_local {
-            ServeConfig::new_local(addr, session_id, workspace, self.codex_op_tx.clone())
-        } else {
-            ServeConfig::new_tunnel(addr, session_id, workspace, self.codex_op_tx.clone())
-        };
-
-        // Start the serve session asynchronously
-        // Note: The tunnel now ensures the interface is ready before returning
-        let app_event_tx = self.app_event_tx.clone();
-        let addr_for_error = addr.to_string();
-        tokio::spawn(async move {
-            match ServeSession::start(config).await {
-                Ok(session) => {
-                    let bound_addr = session.bound_addr();
-                    tracing::info!("Serve session started at {}", bound_addr);
-                    app_event_tx.send(AppEvent::ServeSessionStarted { session });
-                }
-                Err(e) => {
-                    tracing::error!("Failed to start serve session: {e}");
-                    app_event_tx.send(AppEvent::TunnelFailed {
-                        error: format!("Failed to bind web server to {addr_for_error}: {e}"),
-                    });
-                }
-            }
-        });
-
-        if is_local {
-            self.add_info_message("Starting local web server...".to_string(), None);
-        }
+        let addr = std::net::SocketAddr::new(wg_ip_addr, 0);
+        self.serve.start_server(
+            self.app_event_tx.clone(),
+            self.codex_op_tx.clone(),
+            addr,
+            false,
+            session_id,
+            workspace,
+        );
     }
 
     /// Forward file-search results to the bottom pane.
